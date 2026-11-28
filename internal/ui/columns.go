@@ -258,14 +258,14 @@ var localMachine = func() string {
 }()
 
 // sessionMachine is which computer a session is on. A remote session carries
-// its Host; a proxied one is a genuinely local session whose origin lives in
-// its name. A local session literally named "a/b" therefore reads as machine
-// "a", which is rare.
+// its Host; a view of one is a local session whose origin lives in its name.
+// Only a live view: a local session that merely has such a name (one of your
+// own, or a view tmux-resurrect brought back as a shell) is on this machine.
 func sessionMachine(s session.Session) string {
 	if s.Host != "" {
 		return s.Host
 	}
-	if host, _, ok := strings.Cut(s.Name, session.ProxySep); ok {
+	if host, _, ok := strings.Cut(s.Name, session.ProxySep); ok && s.View() {
 		return host
 	}
 	return ""

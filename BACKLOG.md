@@ -55,10 +55,24 @@ B's own terminal.
 `sessui.tmux` makes says whether the client is inside another tmux, so a
 hand-written `display-popup` binding gets no refusal and can still nest.
 
-**No single key from a remote session to the local list.** It is detach, then
-`prefix s`. Making it one key means taking that key from every program on the
-far machine; an opt-in `@sessui-home-key` set as the proxy session's `prefix`
-does it in one line (tried with F12, it works).
+**A leftover shell with a view's name has to be cleared by hand.**
+tmux-resurrect restores every open view as one. sessui refuses to open the far
+session until it is killed or renamed, because the session is the user's and
+may hold work. Replacing one whose every pane is an idle shell would make it
+automatic.
+
+**A view opened before v0.4.17 keeps its old command.** No `-u` and no
+`switch-client -l` until it is closed and opened again.
+
+**The view's command has not been run under fish or nushell.** tmux runs it
+with the user's default-shell. sh, bash and zsh split it identically; it keeps
+to one level of quoting because fish reads `\'` inside single quotes
+differently. A session name containing a single quote already needed two
+levels before this, so that case is likely broken under fish.
+
+**A prefix chord in a view is replayed, not passed through.** Checked for
+keys (`prefix c`, `prefix d`, `prefix prefix`) on tmux 3.4 and 3.8. What `Any`
+does with a mouse event that arrives right after the prefix is not checked.
 
 **Connection multiplexing is enabled without asking.** `ControlMaster=auto` with
 `ControlPersist=60s` is what makes the fan-out affordable, but it leaves an

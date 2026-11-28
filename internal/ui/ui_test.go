@@ -735,3 +735,18 @@ func TestTheFramePaintsItsOwnGround(t *testing.T) {
 		t.Errorf("the terminal palette painted a ground: %q", ground)
 	}
 }
+
+// Only a live view carries the far machine's name. A local session that just
+// has a view's name is on this machine and says so.
+func TestOnlyALiveViewIsOnTheFarMachine(t *testing.T) {
+	name := session.ProxyName("mac", "work")
+	if got := sessionMachine(session.Session{Name: name, Apps: []string{"ssh"}}); got != "mac" {
+		t.Errorf("a live view is on %q, want mac", got)
+	}
+	if got := sessionMachine(session.Session{Name: name, Apps: []string{"nvim"}}); got != "" {
+		t.Errorf("a local shell named %s is on %q, want this machine", name, got)
+	}
+	if got := sessionMachine(session.Session{Name: "work", Host: "mac"}); got != "mac" {
+		t.Errorf("a remote row is on %q", got)
+	}
+}

@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -109,7 +110,13 @@ const (
 	// or error, and one line saying what for. An older tmux expands both to
 	// nothing, which reads as "did not say". The message is free text, so its
 	// pipes are swapped out before it can split the record.
-	paneFormat = "#{session_id}|#{window_active}|#{pane_active}|#{window_bell_flag}|#{pane_id}|#{pane_height}|#{pane_program_state}|#{s/[|]/¦/:pane_program_message}|#{pane_current_command}|#{pane_current_path}|#{pane_title}"
+	paneFormat = "#{session_id}|#{window_active}|#{pane_active}|#{window_bell_flag}|#{pane_id}|#{pane_height}|#{pane_program_state}|#{s/[|]/¦/:pane_program_message}|" + paneCommand + "|#{pane_current_path}|#{pane_title}"
+
+	// paneCommand is what a pane is running. A proxy's pane always reads as
+	// ssh: it is started as "ssh ...; tmux ..." so that it can send its
+	// client back when ssh ends, and tmux then names the pane after the shell
+	// holding that list, which says nothing. Session.View depends on this.
+	paneCommand = "#{?#{m:*" + controlPath + "*,#{pane_start_command}},ssh,#{pane_current_command}}"
 
 	// capturePaneLines is how much of an agent pane's tail is read to tell
 	// Working from Idle.
@@ -140,6 +147,10 @@ func ListFast() ([]Session, error) {
 	sessions, _ := Build(reading.sessOut, reading.paneOut, peerFleet{}, reading.current)
 	return sessions, nil
 }
+
+// here is the session the client was in at the last read. The list leaves it
+// out, and Merge leaves out the far session it is a view of.
+var here atomic.Pointer[string]
 
 // tmuxReading is one read of the tmux server: everything a list build needs
 // from it, out of one process.
@@ -200,6 +211,7 @@ func readTmux(speculate []agentPaneRef) (tmuxReading, error) {
 	}
 
 	reading := tmuxReading{current: strings.TrimSpace(current), sessOut: sessOut, paneOut: rest}
+	here.Store(&reading.current)
 	if len(speculate) > 0 {
 		// The marker is printed before the first capture runs, so the panes end
 		// where it appears whether or not the captures that follow survived.
@@ -468,7 +480,7 @@ func Switch(name string) error {
 	proxy := isProxy(name)
 	if proxy {
 		if nested() {
-			return logged("switch", errNested, "session", name, "proxy", true)
+			return logged("switch", refuseNested(), "session", name, "proxy", true)
 		}
 		args = append(append(stepAside(name), ";"), args...)
 	}

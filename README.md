@@ -79,17 +79,28 @@ aside for that session: its prefix, its shortcuts and its status line are off,
 so every key and click goes to the machine you are looking at. Your other
 sessions are untouched.
 
-- **Back:** detach (`prefix d`). The view closes and you are in the local
-  session you came from. The remote session keeps running.
+One key stays yours: `prefix s` opens this machine's sessui, also from inside
+a remote session. Every other prefix key (`prefix c`, `prefix d`, ...) goes to
+the far tmux as you typed it. This comes with the TPM popup; a binding of your
+own gets the bare view, where the far machine's keys are all there is.
+
+- **Back:** `prefix s` and pick where to go, or detach (`prefix d`): the view
+  closes and you are in the local session you came from. The remote session
+  keeps running either way.
 - **Copying:** selection and copy mode are the far tmux's. What you copy
   reaches this machine's clipboard only with `set -g set-clipboard on` in
   your local tmux.conf; tmux's default keeps it on the far machine.
 - **Stuck connection:** `enter` `~` `.` makes ssh hang up, which does the same.
   A dead connection also closes by itself after about 45 seconds.
-- **sessui on the far machine too:** `prefix s` there opens that machine's
-  list, and its own sessions switch as usual. It will not open a session on a
-  third machine from inside your view, or lead you back to the one you are
-  sitting at: it tells you to detach and open it from your own machine.
+- **After a tmux restart:** tmux-resurrect brings a view back as a plain shell
+  with the view's name (`host/name`). sessui lists it as the local session it
+  now is, keeps offering the real one on its machine, and will not open the
+  real one until that leftover is killed (`^x`) or renamed.
+- **sessui on the far machine too:** you only reach its list from inside a
+  view when the two machines have different prefixes, or with a binding of
+  your own. Its own sessions switch as usual. It will not open a session on a
+  third machine, or lead you back to the one you are sitting at: it names the
+  keys that detach and tells you to open it from your own machine.
 
 Creating: type a name, `←→` to pick a machine, `enter`. Plain `enter` still
 creates locally.

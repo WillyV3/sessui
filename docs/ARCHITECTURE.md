@@ -192,10 +192,40 @@ ordinary local session: every later switch is an instant `switch-client`.
 A proxy is two tmuxes deep, and the user should only ever feel one. So
 `stepAside` turns the local one off in that session alone: `prefix None`, an
 empty `key-table`, `status off`. Every key and mouse event then falls through
-to the pane, which is the far tmux. The way back needs no key of ours:
-`detach-on-destroy off` means that detaching over there, which ends ssh and
-with it the session, moves the client to the session it was in before instead
-of throwing it out of tmux.
+to the pane, which is the far tmux.
+
+The table is empty except for what `sessui.tmux` puts in it: the user's prefix
+leads to a second table where the sessui key opens the local popup and `Any`
+replays the chord to the pane (`send-keys <prefix> ; send-keys`, where a
+`send-keys` with no key sends the key that ran it). So `prefix s` is this
+machine's list from anywhere, which is both the way back and the reason a
+nested sessui is rarely reached at all, and every other chord is still the far
+tmux's. The tables are the plugin's, not the binary's: it knows the key and
+the popup command, and a server-wide table reaches views that are already
+open.
+
+The other way back is a detach over there, which ends ssh. The proxy's own
+command then sends the client to its last session (`switch-client -l`, only
+when a client is attached, or it would move one that is elsewhere).
+`detach-on-destroy off` stays as the fallback, but on its own it is not
+enough: which session tmux picks differs by version, and 3.4 does not pick
+the one the client came from.
+
+The far side attaches with `tmux -u`. ssh carries no locale by default, and a
+tmux client that cannot tell its terminal is UTF-8 draws every non-ASCII
+character as `_`.
+
+A proxy is told from a session that only has a proxy's name by what it runs,
+in three places that each need a different answer. `isProxy` (step aside?)
+looks at the pane in front. `holdsProxy` (is the name ours to reuse?) looks at
+every pane, and `AttachRemote` refuses a name held by anything else rather
+than switch into a local shell. `Session.View` (one row or two, and which
+machine?) uses what the list already knows, that the session runs ssh. The
+pane format reports a proxy's pane as `ssh` by its start command, because its
+command is a list (`ssh ...; tmux ...`) and tmux names the pane after the
+shell holding it.
+tmux-resurrect is why all three matter: it restores a proxy as a shell under
+the same name.
 
 This happens in `Switch`, not in `AttachRemote`: once a proxy exists its row
 is local, so `Switch` is the only door the second time. `isProxy` tells one by

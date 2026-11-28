@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -200,12 +201,18 @@ func Merge(local []Session, w *Watcher, aliases []string) []Session {
 	// not two rows; the remote row is the stale copy.
 	attached := make(map[string]bool, len(local))
 	for _, s := range local {
-		attached[s.Name] = true
+		attached[s.Name] = s.View()
+	}
+	// The list never offers the session you are in, and from inside a view
+	// that is the far session itself.
+	viewing := ""
+	if p := here.Load(); p != nil {
+		viewing = *p
 	}
 	out := local
 	for _, h := range w.Snapshot(aliases) {
 		for _, s := range h.Sessions {
-			if attached[ProxyName(h.Alias, s.Name)] {
+			if proxy := ProxyName(h.Alias, s.Name); attached[proxy] || proxy == viewing {
 				continue
 			}
 			out = append(out, s)
@@ -223,6 +230,14 @@ const ProxySep = "/"
 // ProxyName is the local session that holds an ssh attachment to a remote one.
 func ProxyName(host, name string) string { return host + ProxySep + name }
 
+// View reports whether a local session is a live view of a remote one: named
+// like a proxy and running ssh. The name alone is not enough. tmux-resurrect
+// brings a proxy back after a restart as a plain shell under the same name,
+// and that shell must not stand in for the far session in the list.
+func (s Session) View() bool {
+	return s.Host == "" && strings.Contains(s.Name, ProxySep) && slices.Contains(s.Apps, "ssh")
+}
+
 // AttachRemote switches to a remote session by proxying it through a local one.
 //
 // tmux cannot switch a client across machines, so the attachment is wrapped
@@ -231,22 +246,55 @@ func ProxyName(host, name string) string { return host + ProxySep + name }
 // Idempotent: a second enter reuses the existing proxy.
 func AttachRemote(host, name string) error {
 	if nested() {
-		return logged("attach-remote", errNested, "host", host, "session", name)
+		return logged("attach-remote", refuseNested(), "host", host, "session", name)
 	}
 	proxy := ProxyName(host, name)
-	if !hasSession(proxy) {
+	switch {
+	case !hasSession(proxy):
 		if err := run("tmux", "new-session", "-d", "-s", proxy, proxyCommand(host, name)); err != nil {
 			return logged("attach-remote", err, "host", host, "session", name)
 		}
 		Log.Info("attach-remote", "host", host, "session", name, "proxy", proxy)
+	case !holdsProxy(proxy):
+		// Not ours to kill, and switching to it would show a local shell
+		// where the far session was asked for.
+		err := fmt.Errorf("%s here is a local session, not a view of %s: kill or rename it, then open %s again", proxy, host, name)
+		return logged("attach-remote", err, "host", host, "session", name)
 	}
 	return Switch(proxy)
 }
 
+// holdsProxy reports whether any pane of a local session is one of our ssh
+// attachments. Wider than isProxy on purpose: a view with a local window in
+// front is still the view to go back to, just not one to step aside in.
+func holdsProxy(name string) bool {
+	out, _ := tmuxRead("list-panes", "-s", "-t", exact(name)+":", "-F", "#{pane_start_command}").Output()
+	return strings.Contains(string(out), controlPath)
+}
+
 // proxyCommand is what a proxy session runs: ssh, attached to the far session.
+//
+// -u because ssh carries no locale here (no SendEnv by default, and a
+// non-login shell on macOS sets none), and a tmux client that cannot tell its
+// terminal is UTF-8 draws every non-ASCII character as "_". The terminal is
+// the local tmux, which is.
+//
+// When ssh ends (a detach over there, the far session killed, the link
+// dropped) the client looking at the view goes back to the session it came
+// from. Left to itself tmux picks one (detach-on-destroy off), and which one
+// depends on the version: 3.4 does not pick the last. Only when a client is
+// attached here: with none, switch-client would move whichever client it
+// found.
+//
+// tmux hands this to the user's default-shell, so it stays as plain as it
+// was: one level of quoting, ";" and "$VAR". sh, bash and zsh split it the
+// same way (checked). Wrapping it in sh -c would quote the quotes, and fish
+// reads a backslash inside single quotes as an escape. fish itself has not
+// been run against it.
 func proxyCommand(host, name string) string {
-	remote := remotePrelude + "tmux attach -t " + quote(exact(name))
-	return "ssh " + strings.Join(sshArgs(host), " ") + " -t " + quote(remote)
+	remote := remotePrelude + "tmux -u attach -t " + quote(exact(name))
+	back := `tmux if-shell -t "$TMUX_PANE" -F '#{session_attached}' 'switch-client -l'`
+	return "ssh " + strings.Join(sshArgs(host), " ") + " -t " + quote(remote) + "; " + back
 }
 
 // isProxy reports whether a local session is one of ours looking at a remote
@@ -293,7 +341,18 @@ func stepAside(proxy string) []string {
 
 // errNested is why a remote row will not open from a view that is already
 // inside another tmux.
-var errNested = errors.New("this is a view from another tmux: detach, then open that session from your own machine")
+var errNested = errors.New("this is a view from another tmux")
+
+// refuseNested is errNested with the way out. This sessui runs in the far
+// tmux, so the prefix it can read is the one the user has to press.
+func refuseNested() error {
+	prefix, _ := tmuxRead("show-options", "-gv", "prefix").Output()
+	p := strings.TrimSpace(string(prefix))
+	if p == "" || p == "None" {
+		p = "prefix"
+	}
+	return fmt.Errorf("%w: %s then d goes back to your own machine, open it from there", errNested, p)
+}
 
 // nested reports whether the client that opened sessui is itself shown inside
 // another tmux, which is what a proxy session on someone's own machine is.
@@ -313,7 +372,7 @@ func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + 
 func NewRemote(host, name string) error {
 	if nested() {
 		// before the ssh: do not leave a session behind that we then refuse to open
-		return logged("new-remote", errNested, "host", host, "session", name)
+		return logged("new-remote", refuseNested(), "host", host, "session", name)
 	}
 	start := time.Now()
 	// `new-session` fails when the name is taken, and "already there" is no

@@ -75,6 +75,25 @@ func TestPluginAsksTheBinaryForThePopupFlags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	// In a view of a remote session the prefix still reaches this machine's
+	// list, and every other chord is replayed to the far tmux.
+	keys := func(table string) string {
+		out, _ := exec.Command("tmux", "list-keys", "-T", table).Output()
+		return string(out)
+	}
+	if got := keys("sessui-remote"); !strings.Contains(got, "C-b") || !strings.Contains(got, "switch-client -T sessui-remote-prefix") {
+		t.Errorf("the view's key table does not catch the prefix:\n%s", got)
+	}
+	inPrefix := keys("sessui-remote-prefix")
+	for _, want := range []string{" s ", "display-popup", " Any ", "send-keys C-b"} {
+		if !strings.Contains(inPrefix, want) {
+			t.Errorf("after the prefix in a view, want %q in:\n%s", want, inPrefix)
+		}
+	}
+	if got := keys("sessui-remote-prefix2"); got != "" {
+		t.Errorf("prefix2 is None and was bound anyway:\n%s", got)
+	}
 	if !strings.Contains(string(tpl), "-popup-flags") {
 		t.Skipf("tmux before 3.3 binds the popup unstyled: %s", tpl)
 	}
