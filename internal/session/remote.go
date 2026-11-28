@@ -97,11 +97,20 @@ func (w *Watcher) store(h RemoteHost) {
 	// A failed poll drops the host's sessions: the list is what you can switch
 	// to, and a machine that just refused to answer is not that. Seen survives
 	// so the UI can still say when it last answered.
+	prev, had := w.hosts[h.Alias]
 	if h.Err != nil {
-		if prev, ok := w.hosts[h.Alias]; ok {
+		if had {
 			h.Seen = prev.Seen
 		}
 		h.Sessions = nil
+	}
+	// Only a change is news: a poll runs every few seconds.
+	switch was, now := errText(prev.Err), errText(h.Err); {
+	case had && was == now:
+	case now != "":
+		Log.Warn("host", "host", h.Alias, "err", now)
+	default:
+		Log.Info("host", "host", h.Alias, "sessions", len(h.Sessions))
 	}
 	w.hosts[h.Alias] = h
 }
@@ -222,13 +231,14 @@ func ProxyName(host, name string) string { return host + ProxySep + name }
 // Idempotent: a second enter reuses the existing proxy.
 func AttachRemote(host, name string) error {
 	if nested() {
-		return errNested
+		return logged("attach-remote", errNested, "host", host, "session", name)
 	}
 	proxy := ProxyName(host, name)
 	if !hasSession(proxy) {
-		if err := exec.Command("tmux", "new-session", "-d", "-s", proxy, proxyCommand(host, name)).Run(); err != nil {
-			return err
+		if err := run("tmux", "new-session", "-d", "-s", proxy, proxyCommand(host, name)); err != nil {
+			return logged("attach-remote", err, "host", host, "session", name)
 		}
+		Log.Info("attach-remote", "host", host, "session", name, "proxy", proxy)
 	}
 	return Switch(proxy)
 }
@@ -302,12 +312,14 @@ func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + 
 // backs out: a session that exists is recoverable.
 func NewRemote(host, name string) error {
 	if nested() {
-		return errNested // before the ssh: do not leave a session behind that we then refuse to open
+		// before the ssh: do not leave a session behind that we then refuse to open
+		return logged("new-remote", errNested, "host", host, "session", name)
 	}
+	start := time.Now()
 	// `new-session` fails when the name is taken, and "already there" is no
 	// reason to refuse to take the user to it.
 	remote := remotePrelude + "tmux has-session -t " + quote(exact(name)) + " 2>/dev/null || tmux new-session -d -s " + quote(name)
-	if err := exec.Command("ssh", append(sshArgs(host), remote)...).Run(); err != nil {
+	if err := timed("new-remote", start, run("ssh", append(sshArgs(host), remote)...), "host", host, "session", name); err != nil {
 		return err
 	}
 	return AttachRemote(host, name)
@@ -317,14 +329,16 @@ func NewRemote(host, name string) error {
 // action a row offers goes through here: it is the one place that decides
 // which machine a row is on.
 func runOn(host string, args ...string) error {
+	start := time.Now()
 	if host == "" {
-		return exec.Command("tmux", args...).Run()
+		return logged(args[0], run("tmux", args...), "args", args[1:])
 	}
 	quoted := make([]string, len(args))
 	for i, a := range args {
 		quoted[i] = quote(a)
 	}
-	return exec.Command("ssh", append(sshArgs(host), remotePrelude+"tmux "+strings.Join(quoted, " "))...).Run()
+	err := run("ssh", append(sshArgs(host), remotePrelude+"tmux "+strings.Join(quoted, " "))...)
+	return timed(args[0], start, err, "host", host, "args", args[1:])
 }
 
 // KillOn kills a session on host ("" = local). A killed remote session's
@@ -381,4 +395,11 @@ func (w *Watcher) RenameCached(alias, oldName, newName string) {
 		}
 		return renamed
 	})
+}
+
+func errText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }

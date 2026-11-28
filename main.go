@@ -37,6 +37,7 @@ func main() {
 	dump := flag.Bool("dump", false, "print rendered session rows as plain text and exit (no TUI)")
 	hosts := flag.Bool("hosts", false, "list ssh hosts and their tmux sessions as plain text and exit (no TUI)")
 	showVersion := flag.Bool("version", false, "print the release version and exit")
+	showLog := flag.Bool("log", false, "print the path of sessui's local log and exit")
 	popupFlags := flag.Bool("popup-flags", false, "print the display-popup flags config.json asks for, given tmux's popup-style and popup-border-style, and exit (for sessui.tmux)")
 	flag.Parse()
 
@@ -51,6 +52,10 @@ func main() {
 		fmt.Println(strings.Join(ui.PopupFlags(cfg, flag.Arg(0), flag.Arg(1)), " "))
 		return
 	}
+	if *showLog {
+		fmt.Println(session.LogPath())
+		return
+	}
 	if *dump {
 		os.Exit(runDump())
 	}
@@ -58,7 +63,12 @@ func main() {
 		os.Exit(runHosts(flag.Args()))
 	}
 
-	if _, err := tea.NewProgram(ui.New(), tea.WithAltScreen()).Run(); err != nil {
+	if err := session.OpenLog(resolvedVersion()); err != nil {
+		fmt.Fprintln(os.Stderr, "sessui: no log:", err)
+	}
+	_, err := tea.NewProgram(ui.New(), tea.WithAltScreen()).Run()
+	session.Log.Info("exit", "err", errText(err))
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "sessui:", err)
 		os.Exit(1)
 	}
@@ -109,4 +119,11 @@ func runDump() int {
 	}
 	fmt.Print(ui.DumpRows(sessions))
 	return 0
+}
+
+func errText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }

@@ -143,6 +143,16 @@ the TPM popup, and both need tmux 3.3+ (`display-popup -b`, `-s`, `-S`).
 `config.json` is read each time the popup opens, so a change made by hand (or
 by a dotfiles sync) shows at the next open too.
 
+## Log
+
+sessui keeps a local log of what it did: each start (version, tmux, whether it
+is a view from another tmux, whether the terminal is UTF-8), each switch,
+attach, kill and rename with its outcome and tmux's own error text, and each
+time a watched host goes up or down. One JSON object a line in
+`~/.local/state/sessui/sessui.log` (`$XDG_STATE_HOME`), readable only by you,
+moved aside to `sessui.log.1` past 1 MB. It never leaves the machine.
+`sessui -log` prints the path.
+
 ## When an agent needs you
 
 A session stopped on a question or a permission prompt moves to the top of the

@@ -465,31 +465,32 @@ func hasSession(name string) bool {
 // sessui left on the server.
 func Switch(name string) error {
 	args := []string{"switch-client", "-t", exact(name)}
-	if isProxy(name) {
+	proxy := isProxy(name)
+	if proxy {
 		if nested() {
-			return errNested
+			return logged("switch", errNested, "session", name, "proxy", true)
 		}
 		args = append(append(stepAside(name), ";"), args...)
 	}
-	return exec.Command("tmux", args...).Run()
+	return logged("switch", run("tmux", args...), "session", name, "proxy", proxy)
 }
 
 // New creates a detached session named name and switches the client to it.
 func New(name string) error {
-	if err := exec.Command("tmux", "new-session", "-d", "-s", name).Run(); err != nil {
-		return err
+	if err := run("tmux", "new-session", "-d", "-s", name); err != nil {
+		return logged("new", err, "session", name)
 	}
 	return Switch(name)
 }
 
 // Rename renames a tmux session.
 func Rename(oldName, newName string) error {
-	return exec.Command("tmux", "rename-session", "-t", exact(oldName), newName).Run()
+	return logged("rename", run("tmux", "rename-session", "-t", exact(oldName), newName), "session", oldName, "to", newName)
 }
 
 // Kill kills a tmux session.
 func Kill(name string) error {
-	return exec.Command("tmux", "kill-session", "-t", exact(name)).Run()
+	return logged("kill", run("tmux", "kill-session", "-t", exact(name)), "session", name)
 }
 
 // popupWidthOption is the tmux user option sessui.tmux reads to size the

@@ -197,6 +197,9 @@ func whoAmI() string {
 func New() Model {
 	home, _ := os.UserHomeDir()
 	cfg, cfgErr := LoadConfig()
+	if cfgErr != nil {
+		session.Log.Warn("config", "err", cfgErr.Error())
+	}
 	palette, styles := restyle(cfg.Theme, cfg.Icons)
 	sp := spinner.New(spinner.WithSpinner(spinner.MiniDot))
 	delegate := &rowDelegate{styles: styles, home: home, spinner: sp}
@@ -383,6 +386,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case actionFailedMsg:
 		m.actionErr = msg.err
+		session.Log.Warn("shown", "err", msg.err.Error())
 		return m, nil
 
 	case reloadMsg:

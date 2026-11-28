@@ -1,8 +1,12 @@
 package session
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -314,5 +318,57 @@ func TestNestedViewOpensNoRemote(t *testing.T) {
 	}
 	if err := Switch(open); !errors.Is(err, errNested) {
 		t.Errorf("Switch to an open proxy from a nested view: %v", err)
+	}
+}
+
+// The log is JSON lines in the state dir: a start record with the tmux and
+// nesting facts, then each action with its outcome and, on failure, what the
+// command printed. It is moved aside once it passes the limit.
+func TestLogRecordsActionsAndRotates(t *testing.T) {
+	privateServer(t)
+	state := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", state)
+	t.Setenv("SESSUI_NESTED", "1")
+	t.Cleanup(func() { Log = slog.New(slog.NewJSONHandler(io.Discard, nil)) })
+
+	path := filepath.Join(state, "sessui", "sessui.log")
+	if LogPath() != path {
+		t.Fatalf("LogPath is %q", LogPath())
+	}
+	os.MkdirAll(filepath.Dir(path), 0o755)
+	os.WriteFile(path, bytes.Repeat([]byte("x"), logLimit+1), 0o644)
+	if err := OpenLog("v9.9.9"); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(path + ".1"); err != nil || fi.Size() <= logLimit {
+		t.Fatalf("the full log was not moved aside: %v", err)
+	}
+
+	Kill("no-such-session")
+	AttachRemote("box", "api")
+
+	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
+		t.Errorf("the log is %v, want 0600: it holds session and host names", fi.Mode().Perm())
+	}
+	data, _ := os.ReadFile(path)
+	var lines []map[string]any
+	for _, l := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(l), &rec); err != nil {
+			t.Fatalf("not a JSON line: %q", l)
+		}
+		lines = append(lines, rec)
+	}
+	if len(lines) != 3 {
+		t.Fatalf("want start, kill, attach-remote; got %v", lines)
+	}
+	if s := lines[0]; s["msg"] != "start" || s["version"] != "v9.9.9" || s["nested"] != true || s["tmux"] == "" || s["utf8"] == nil {
+		t.Errorf("start record: %v", s)
+	}
+	if k := lines[1]; k["msg"] != "kill" || k["level"] != "WARN" || !strings.Contains(k["err"].(string), "no-such-session") {
+		t.Errorf("a failed kill should keep tmux's own words: %v", k)
+	}
+	if a := lines[2]; a["msg"] != "attach-remote" || !strings.Contains(a["err"].(string), "another tmux") {
+		t.Errorf("a refused remote attach should say why: %v", a)
 	}
 }
