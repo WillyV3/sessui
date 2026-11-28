@@ -81,3 +81,4 @@ authenticated socket alive for a minute. Mode 0600, owned by you, namespaced
 makes. On a box where root is not you, it is a real widening that sessui makes
 on the user's behalf. Documented in SECURITY.md; a config key to turn it off
 would be better than a paragraph.
+- A view can drift from its name: a far-side session switch (far sessui, or `prefix (`) moves the view's client, so `host/a` ends up showing `host/b`. Seen 2026-11-28: `macbook1/cad-guy` showing the Mac's `home`. Not handled.
