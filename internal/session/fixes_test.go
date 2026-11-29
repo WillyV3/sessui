@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -217,13 +218,14 @@ func TestHumanizeDuration(t *testing.T) {
 }
 
 // fakeSSH puts a stand-in ssh first on PATH: it records that it ran and then
-// stays up, as an attached ssh would. Call it before privateServer, because a
-// tmux server runs its panes with the PATH it was started with.
+// stays up, as an attached ssh would. A rename it is asked to run over there
+// just succeeds. Call it before privateServer, because a tmux server runs its
+// panes with the PATH it was started with.
 func fakeSSH(t *testing.T) (ran string) {
 	t.Helper()
 	dir := t.TempDir()
 	ran = filepath.Join(dir, "ssh-ran")
-	script := "#!/bin/sh\ntouch " + ran + "\nexec sleep 60\n"
+	script := "#!/bin/sh\ncase \"$*\" in *rename-session*) exit 0 ;; esac\ntouch " + ran + "\nexec sleep 60\n"
 	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -231,36 +233,43 @@ func fakeSSH(t *testing.T) (ran string) {
 	return ran
 }
 
-// Entering a proxy session takes the local tmux out of the way: a proxy made
-// now, and one an older sessui left on the server. A session that only looks
-// like a proxy by its name keeps its prefix, and so does everything else.
-func TestLocalTmuxStepsAsideInAProxy(t *testing.T) {
+// sessionCount is how many sessions the private server has.
+func sessionCount(t *testing.T) int {
+	t.Helper()
+	out, err := exec.Command("tmux", "list-sessions", "-F", "x").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Count(string(out), "x")
+}
+
+// Opening a far session makes a view and takes the local tmux out of the way
+// in it. A session that only looks like a view by its name keeps its prefix,
+// and so does everything else.
+func TestLocalTmuxStepsAsideInAView(t *testing.T) {
 	sshRan := fakeSSH(t)
 	privateServer(t)
-	option := func(session, name string) string {
+	option := func(target, name string) string {
 		t.Helper()
 		// -A: an option the session does not set reads as the one it inherits.
-		out, err := exec.Command("tmux", "show-options", "-A", "-v", "-t", exact(session)+":", name).Output()
+		out, err := exec.Command("tmux", "show-options", "-A", "-v", "-t", target, name).Output()
 		if err != nil {
-			t.Fatalf("show-options %s %s: %v", session, name, err)
+			t.Fatalf("show-options %s %s: %v", target, name, err)
 		}
 		return strings.TrimSuffix(strings.TrimSpace(string(out)), "*")
 	}
-	settings := func(session string) string {
-		return option(session, "prefix") + " " + option(session, "key-table") + " " + option(session, "status")
+	settings := func(target string) string {
+		return option(target, "prefix") + " " + option(target, "key-table") + " " + option(target, "status")
 	}
-	ordinary := settings("probe")
+	ordinary := settings("=probe:")
 
-	old, lookalike := ProxyName("mac", "old"), "box/api"
-	for name, cmd := range map[string]string{old: proxyCommand("mac", "old"), lookalike: "cat"} {
-		if err := exec.Command("tmux", "new-session", "-d", "-s", name, cmd).Run(); err != nil {
-			t.Fatal(err)
-		}
+	lookalike := "box/api"
+	if err := exec.Command("tmux", "new-session", "-d", "-s", lookalike, "cat").Run(); err != nil {
+		t.Fatal(err)
 	}
 	// No client is attached in a test, so each switch itself fails; what it
 	// does to the session on the way is what is under test.
-	AttachRemote("mac", "new") // from the remote row: creates the proxy
-	Switch(old)                // from the local row a proxy becomes
+	AttachRemote("mac", "new")
 	Switch(lookalike)
 	Switch("probe")
 
@@ -270,25 +279,32 @@ func TestLocalTmuxStepsAsideInAProxy(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Error("the new proxy did not run ssh")
+			t.Error("the new view did not run ssh")
 			break
 		}
 	}
-	want := map[string]string{
+	v, err := findView("mac", "new")
+	if err != nil || v.session == "" || !v.front {
+		t.Fatalf("no view of mac's new was found by its tags: %+v %v", v, err)
+	}
+	for name, value := range map[string]string{
 		"prefix": "None", "prefix2": "None", "key-table": proxyTable,
 		"status": "off", "detach-on-destroy": "off",
-	}
-	for _, proxy := range []string{old, ProxyName("mac", "new")} {
-		for name, value := range want {
-			if got := option(proxy, name); got != value {
-				t.Errorf("%s: %s = %q, want %q", proxy, name, got, value)
-			}
+	} {
+		if got := option(v.session, name); got != value {
+			t.Errorf("view: %s = %q, want %q", name, got, value)
 		}
 	}
 	for _, name := range []string{lookalike, "probe"} {
-		if got := settings(name); got != ordinary {
-			t.Errorf("%s is not a proxy and changed: %q, was %q", name, got, ordinary)
+		if got := settings(exact(name) + ":"); got != ordinary {
+			t.Errorf("%s is not a view and changed: %q, was %q", name, got, ordinary)
 		}
+	}
+	// A second enter goes back to the same view.
+	before := sessionCount(t)
+	AttachRemote("mac", "new")
+	if got := sessionCount(t); got != before {
+		t.Errorf("opening it again made another session: %d, was %d", got, before)
 	}
 }
 
@@ -312,17 +328,15 @@ func TestNestedViewOpensNoRemote(t *testing.T) {
 	if _, err := os.Stat(sshRan); err == nil {
 		t.Error("ssh ran from a nested view")
 	}
-	if hasSession(ProxyName("mac", "work")) {
-		t.Error("a proxy session was left behind")
+	if v, _ := findView("mac", "work"); v.session != "" {
+		t.Error("a view was left behind")
 	}
-	// A proxy that is already open over here is a local row, and leads back
-	// out just the same.
-	open := ProxyName("home", "base")
-	if err := exec.Command("tmux", "new-session", "-d", "-s", open, proxyCommand("home", "base")).Run(); err != nil {
-		t.Fatal(err)
-	}
-	if err := Switch(open); !errors.Is(err, errNested) {
-		t.Errorf("Switch to an open proxy from a nested view: %v", err)
+	// A view that is already open over here leads back out just the same.
+	t.Setenv("SESSUI_NESTED", "")
+	AttachRemote("home", "base")
+	t.Setenv("SESSUI_NESTED", "1")
+	if err := AttachRemote("home", "base"); !errors.Is(err, errNested) {
+		t.Errorf("an open view entered from a nested one: %v", err)
 	}
 }
 
@@ -378,85 +392,134 @@ func TestLogRecordsActionsAndRotates(t *testing.T) {
 	}
 }
 
-// A local session that only has a view's name is not the view. tmux-resurrect
-// brings a proxy back after a restart as a plain shell under the same name:
-// the far session must stay in the list, and opening it must not land in that
-// shell, start an ssh into it, or kill it.
-func TestALocalSessionWithAViewsNameIsNotTheView(t *testing.T) {
+// A view is what its tags say, never what a session is called. tmux-resurrect
+// brings a view back after a restart as a plain shell under the same name:
+// the far session must stay in the list, and opening it must make a real view
+// beside that shell, not land in it, start an ssh into it, or kill it.
+func TestAViewIsItsTagsNotItsName(t *testing.T) {
 	sshRan := fakeSSH(t)
 	privateServer(t)
-	husk := ProxyName("mac", "work")
+	husk := viewLabel("mac", "work")
 	if out, err := exec.Command("tmux", "new-session", "-d", "-s", husk, "cat").CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-
-	err := AttachRemote("mac", "work")
-	if err == nil || !strings.Contains(err.Error(), "local session") {
-		t.Errorf("AttachRemote walked into a local session named like a view: %v", err)
-	}
-	if _, err := os.Stat(sshRan); err == nil {
-		t.Error("ssh ran")
-	}
-	if !hasSession(husk) {
-		t.Error("the local session was killed")
+	if v, _ := findView("mac", "work"); v.session != "" {
+		t.Fatalf("a shell named %s was taken for the view: %+v", husk, v)
 	}
 
-	var w Watcher
-	w.store(RemoteHost{Alias: "mac", Sessions: []Session{{Name: "work", Host: "mac"}}, Seen: time.Now()})
-	rows := func(local Session) int { return len(Merge([]Session{local}, &w, []string{"mac"})) }
-	if got := rows(Session{Name: husk, Apps: []string{"nvim"}}); got != 2 {
-		t.Errorf("a shell named %s hid the far session: %d rows, want 2", husk, got)
+	AttachRemote("mac", "work") // no client in a test: the switch fails, the view is made
+	v, err := findView("mac", "work")
+	if err != nil || v.session == "" {
+		t.Fatalf("no view was opened beside the shell: %+v %v", v, err)
 	}
-	if got := rows(Session{Name: husk, Apps: []string{"ssh"}}); got != 1 {
-		t.Errorf("a live view and its far session are one row, got %d", got)
+	if !hasSession(husk) || !hasSession(husk+"-2") {
+		t.Errorf("want the shell kept as %s and the view beside it as %s-2", husk, husk)
 	}
-	// Opened from inside the view, the list leaves the view out as the
-	// session you are in, and the far session it shows goes with it.
-	here.Store(&husk)
-	t.Cleanup(func() { here.Store(nil) })
-	if got := rows(Session{Name: "other"}); got != 1 {
-		t.Errorf("the far session being viewed was offered from inside its view: %d rows, want 1", got)
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if _, err := os.Stat(sshRan); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the view did not run ssh")
+		}
 	}
-	here.Store(nil)
 
-	// A real proxy with a local window in front is still the view to return to.
-	open := ProxyName("mac", "api")
-	if out, err := exec.Command("tmux", "new-session", "-d", "-s", open, proxyCommand("mac", "api")).CombinedOutput(); err != nil {
-		t.Fatalf("%v: %s", err, out)
-	}
-	// What the list reads from tmux agrees: the proxy is a view whatever
-	// shell is holding its command, the shell with its name is not.
+	// What the list reads from tmux agrees: the view names its far session,
+	// the shell with a view's name names nothing.
 	listed, err := ListFast()
 	if err != nil {
 		t.Fatal(err)
 	}
-	views := map[string]bool{}
+	got := map[string]string{}
 	for _, s := range listed {
-		views[s.Name] = s.View()
+		got[s.Name] = s.ViewHost + " " + s.ViewSession
 	}
-	if !views[open] || views[husk] {
-		t.Errorf("View: proxy %v (want true), shell with a view's name %v (want false); sessions %v", views[open], views[husk], listed)
+	if p := here.Load(); p == nil || *p != (view{}) {
+		t.Errorf("with no client attached the read still says it is inside a view: %+v", p)
+	}
+	if got[husk] != " " || got[husk+"-2"] != "mac work" {
+		t.Errorf("tags as listed: shell %q (want none), view %q (want \"mac work\")", got[husk], got[husk+"-2"])
 	}
 
-	exec.Command("tmux", "new-window", "-t", exact(open)+":", "cat").Run()
-	if err := AttachRemote("mac", "api"); err != nil && strings.Contains(err.Error(), "local session") {
-		t.Errorf("a proxy with a local window in front was refused: %v", err)
+	// A local window opened in front of the view: it is still the view to go
+	// back to, and no second one is made.
+	exec.Command("tmux", "new-window", "-t", v.session, "cat").Run()
+	before := sessionCount(t)
+	AttachRemote("mac", "work")
+	if again, _ := findView("mac", "work"); again.session != v.session || again.front || sessionCount(t) != before {
+		t.Errorf("with a local window in front: view %+v (was %+v), %d sessions (was %d)", again, v, sessionCount(t), before)
+	}
+
+	// Renamed over there, the view follows the session, and its tag says so.
+	if err := RenameOn("mac", "work", "job"); err != nil {
+		t.Fatalf("RenameOn: %v", err)
+	}
+	if moved, _ := findView("mac", "job"); moved.session != v.session {
+		t.Errorf("after the far rename the view is not found as job: %+v", moved)
+	}
+}
+
+// The list shows a far session once, as itself, whether or not it is open
+// here: the row is what its own machine says.
+func TestAFarSessionIsOneRowOpenOrNot(t *testing.T) {
+	var w Watcher
+	w.store(RemoteHost{Alias: "mac", Seen: time.Now(), Sessions: []Session{
+		{Name: "work", Host: "mac", Apps: []string{"nvim"}, CWD: "/far"},
+		{Name: "omarchy/keeper", Host: "mac", ViewHost: "omarchy", ViewSession: "keeper"},
+	}})
+	merge := func(local ...Session) []Session { return Merge(local, &w, []string{"mac"}) }
+	here.Store(nil)
+	rows := merge(Session{Name: "mac/work"}) // a shell with a view's name
+	if len(rows) != 2 || rows[0].Host != "" || rows[1].Name != "work" {
+		t.Errorf("a shell named like a view hid the far session: %+v", rows)
+	}
+
+	rows = merge(Session{Name: "whatever", ViewHost: "mac", ViewSession: "work", CWD: "/here"}, Session{Name: "local"})
+	if len(rows) != 2 {
+		t.Fatalf("an open far session is one row beside the local one, got %+v", rows)
+	}
+	if r := rows[0]; r.Name != "work" || r.Host != "mac" || r.CWD != "/far" || len(r.Apps) != 1 {
+		t.Errorf("the open far session should read as itself: %+v", r)
+	}
+
+	// Its machine stopped answering: the view is still the way in.
+	var quiet Watcher
+	rows = Merge([]Session{{Name: "x", ViewHost: "mac", ViewSession: "work"}}, &quiet, []string{"mac"})
+	if len(rows) != 1 || rows[0].Host != "mac" || rows[0].Name != "work" {
+		t.Errorf("an open view of a host that is not answering: %+v", rows)
+	}
+
+	// Opened from inside the view, the far session it shows is not offered.
+	here.Store(&view{"mac", "work"})
+	t.Cleanup(func() { here.Store(nil) })
+	if rows = merge(Session{Name: "other"}); len(rows) != 1 {
+		t.Errorf("the far session being viewed was offered from inside its view: %+v", rows)
+	}
+	here.Store(nil)
+
+	// That machine's own view of somewhere else is never a row.
+	for _, r := range merge() {
+		if r.ViewHost != "" {
+			t.Errorf("another machine's view was offered: %+v", r)
+		}
 	}
 }
 
 // The far side attaches as UTF-8 whatever locale ssh did or did not carry;
-// without it every non-ASCII character in the view is drawn as "_".
-func TestProxyAttachesAsUTF8(t *testing.T) {
-	cmd := proxyCommand("mac", "work")
-	if !strings.Contains(cmd, "tmux -u attach -t") {
-		t.Errorf("proxy command: %s", cmd)
+// without it every non-ASCII character in the view is drawn as "_". The
+// command is separate arguments, so no shell on this machine parses it.
+func TestViewCommand(t *testing.T) {
+	argv := viewCommand("mac", "work")
+	if len(argv) < 6 || argv[0] != "sh" || argv[1] != "-c" || argv[4] != "ssh" {
+		t.Fatalf("view command: %q", argv)
 	}
-	if !strings.Contains(cmd, "; tmux if-shell") || !strings.Contains(cmd, "switch-client -l") {
-		t.Errorf("proxy command does not send the client back itself: %s", cmd)
+	if !strings.Contains(argv[2], `"$@"; tmux if-shell`) || !strings.Contains(argv[2], "switch-client -l") {
+		t.Errorf("the view does not send its client back itself: %s", argv[2])
 	}
-	// One level of quoting only: fish reads a backslash inside single quotes
-	// as an escape, so a quoted quote ('\'' inside '...') would not survive it.
-	if strings.Contains(cmd, `\'\'`) || strings.HasPrefix(cmd, "sh -c") {
-		t.Errorf("proxy command quotes its quotes: %s", cmd)
+	if far := argv[len(argv)-1]; !strings.Contains(far, "tmux -u attach -t '=work'") {
+		t.Errorf("far command: %s", far)
+	}
+	if !slices.Contains(argv, "ControlMaster=auto") || !slices.Contains(argv, "mac") {
+		t.Errorf("ssh's arguments are not passed one by one: %q", argv)
 	}
 }

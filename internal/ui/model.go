@@ -569,7 +569,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case key.Matches(msg, appKeys.Kill):
 		if s, ok := m.selected(); ok {
 			host, w := s.Host, m.watcher
-			m.overlay = killOverlay(m.huhTheme, m.contentWidth(), s.Name,
+			m.overlay = killOverlay(m.huhTheme, m.contentWidth(), s.Name, host,
 				func(name string) error {
 					if err := session.KillOn(host, name); err != nil {
 						return err
@@ -633,8 +633,8 @@ func (m *Model) resetMarquee() {
 // spawning a duplicate.
 func (m Model) selectOrCreate() (tea.Model, tea.Cmd) {
 	if s, ok := m.selected(); ok {
-		// tmux cannot switch a client across machines; AttachRemote proxies
-		// the session locally, after which it is an ordinary local row.
+		// tmux cannot switch a client across machines; AttachRemote goes
+		// through a view of the session here, opening one if there is none.
 		if s.Host != "" {
 			return m, doAndQuit(func() error { return session.AttachRemote(s.Host, s.Name) })
 		}
@@ -646,6 +646,9 @@ func (m Model) selectOrCreate() (tea.Model, tea.Cmd) {
 	}
 	for _, item := range m.list.Items() {
 		if it, ok := item.(sessionItem); ok && it.Name == name {
+			if host := it.Host; host != "" {
+				return m, doAndQuit(func() error { return session.AttachRemote(host, name) })
+			}
 			return m, doAndQuit(func() error { return session.Switch(name) })
 		}
 	}

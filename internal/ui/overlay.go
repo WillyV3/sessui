@@ -111,10 +111,15 @@ func requireNonEmpty(s string) error {
 
 // killOverlay is a one-field confirm defaulting to "no". kill runs only on an
 // affirmative completion.
-func killOverlay(theme *huh.Theme, width int, target string, kill func(name string) error) tea.Model {
+func killOverlay(theme *huh.Theme, width int, target, host string, kill func(name string) error) tea.Model {
 	var confirmed bool
+	// A far session is killed on its own machine, open here or not; say where.
+	where := ""
+	if host != "" {
+		where = " on " + host
+	}
 	field := huh.NewConfirm().
-		Title(fmt.Sprintf("kill %s? (esc cancel) ", target)).
+		Title(fmt.Sprintf("kill %s%s? (esc cancel) ", target, where)).
 		Inline(true).
 		Value(&confirmed)
 

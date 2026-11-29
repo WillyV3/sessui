@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -166,8 +165,7 @@ func hostErr(ctx context.Context, err error) error {
 	return err
 }
 
-// controlPath starts the name of every multiplexing socket sessui makes. It
-// is also how a proxy session is told from an ordinary one: see isProxy.
+// controlPath starts the name of every multiplexing socket sessui makes.
 const controlPath = "ControlPath=~/.ssh/sessui-"
 
 // sshArgs is the transport decision in one place: shell out to ssh rather
@@ -181,7 +179,7 @@ func sshArgs(alias string) []string {
 		"-o", "BatchMode=yes", // never prompt; a prompt in a popup is a hang
 		"-o", "ConnectTimeout=3",
 		// Without keepalives ssh waits on a dead TCP connection forever, and a
-		// proxy session for a laptop that went to sleep stays in the list with
+		// view of a laptop that went to sleep stays on the server with
 		// a live ssh behind it. 15s x 3 gives up after ~45s and the pane closes.
 		"-o", "ServerAliveInterval=15",
 		"-o", "ServerAliveCountMax=3",
@@ -192,27 +190,73 @@ func sshArgs(alias string) []string {
 	}
 }
 
-// Merge appends the watcher's cached remote sessions to a local list: local
+// view is a far session, as the tags on a view's pane name it.
+type view struct{ host, session string }
+
+// The two tags on a pane that make it a view of a far session. They are the
+// only record of it: nothing reads a session's name or its command to decide.
+// A tag dies with its pane, so a shell that tmux-resurrect brings back under a
+// view's old name is the ordinary local session it looks like.
+const (
+	tagHost    = "@sessui-host"
+	tagSession = "@sessui-session"
+)
+
+// tagText is a session name as paneFormat prints a tag: with its pipes
+// swapped out, so the name cannot split the record.
+// ponytail: two far sessions that differ only in "|" against "¦" read as one.
+func tagText(name string) string { return strings.ReplaceAll(name, "|", "¦") }
+
+// Merge puts the watcher's cached remote sessions into a local list: local
 // first, then remote grouped by host. Not one MRU sort across the whole list
 // -- that would compare timestamps from different clocks and shuffle rows on
 // skew. Reads the cache only, so it is safe on a render path.
+//
+// A far session with a view open here is one session, not two rows. The row is
+// the far session, with what its own machine says about it, so a session reads
+// the same before and after it is opened.
 func Merge(local []Session, w *Watcher, aliases []string) []Session {
-	// A remote session already attached through a local proxy is one session,
-	// not two rows; the remote row is the stale copy.
-	attached := make(map[string]bool, len(local))
-	for _, s := range local {
-		attached[s.Name] = s.View()
+	hosts := w.Snapshot(aliases)
+	far := map[view]Session{}
+	for _, h := range hosts {
+		for _, s := range h.Sessions {
+			far[view{h.Alias, tagText(s.Name)}] = s
+		}
 	}
+
+	open := map[view]bool{}
+	out := make([]Session, 0, len(local))
+	for _, s := range local {
+		if s.ViewHost == "" {
+			out = append(out, s)
+			continue
+		}
+		v := view{s.ViewHost, s.ViewSession}
+		if open[v] {
+			continue
+		}
+		open[v] = true
+		row, known := far[v]
+		if !known {
+			// Its machine has not answered, or the session was renamed over
+			// there. The view is still the way in, so the row stays.
+			row = Session{Name: s.ViewSession, Host: s.ViewHost, Created: s.Created, Activity: s.Activity, Windows: s.Windows}
+		}
+		out = append(out, row)
+	}
+
 	// The list never offers the session you are in, and from inside a view
 	// that is the far session itself.
-	viewing := ""
+	var viewing view
 	if p := here.Load(); p != nil {
 		viewing = *p
 	}
-	out := local
-	for _, h := range w.Snapshot(aliases) {
+	for _, h := range hosts {
 		for _, s := range h.Sessions {
-			if proxy := ProxyName(h.Alias, s.Name); attached[proxy] || proxy == viewing {
+			v := view{h.Alias, tagText(s.Name)}
+			// A view on that machine is its window onto another one. Opening
+			// it from here would be a view of a view, and can lead back here.
+			if open[v] || v == viewing || s.ViewHost != "" {
 				continue
 			}
 			out = append(out, s)
@@ -221,58 +265,98 @@ func Merge(local []Session, w *Watcher, aliases []string) []Session {
 	return out
 }
 
-// ProxySep joins a host and a session name into the local proxy's name.
-//
-// Not ":": tmux accepts a session named "host:name" and then cannot target
-// it, because ":" is its session:window separator.
-const ProxySep = "/"
-
-// ProxyName is the local session that holds an ssh attachment to a remote one.
-func ProxyName(host, name string) string { return host + ProxySep + name }
-
-// View reports whether a local session is a live view of a remote one: named
-// like a proxy and running ssh. The name alone is not enough. tmux-resurrect
-// brings a proxy back after a restart as a plain shell under the same name,
-// and that shell must not stand in for the far session in the list.
-func (s Session) View() bool {
-	return s.Host == "" && strings.Contains(s.Name, ProxySep) && slices.Contains(s.Apps, "ssh")
+// viewLabel is the tmux name a new view is given, for tmux's own screens.
+// Nothing reads it back. Without ":" and ".": tmux 3.4 rewrites both in a
+// session name and 3.8 keeps a ":" it then cannot target.
+func viewLabel(host, name string) string {
+	return strings.NewReplacer(":", "_", ".", "_").Replace(host + "/" + name)
 }
 
-// AttachRemote switches to a remote session by proxying it through a local one.
+// viewAt is where a view is on this tmux server: targets, not names.
+type viewAt struct {
+	session string // tmux session id, "$3"
+	pane    string // tmux pane id, "%7"
+	front   bool   // the view's pane is the one a client lands on
+}
+
+// viewFormat lists every pane with its tags. The far name is last, so it may
+// hold anything.
+const viewFormat = "#{session_id}|#{pane_id}|#{window_active}#{pane_active}|#{" + tagHost + "}|#{" + tagSession + "}"
+
+// findView is the view of host's session name on this server, zero when there
+// is none.
+func findView(host, name string) (viewAt, error) {
+	out, err := tmuxRead("list-panes", "-a", "-F", viewFormat).Output()
+	if err != nil {
+		return viewAt{}, err
+	}
+	for line := range strings.SplitSeq(string(out), "\n") {
+		if f := strings.SplitN(line, "|", 5); len(f) == 5 && f[3] == host && f[4] == name {
+			return viewAt{session: f[0], pane: f[1], front: f[2] == "11"}, nil
+		}
+	}
+	return viewAt{}, nil
+}
+
+// openView starts a view of host's session name: a local session whose one
+// pane is ssh attached to it, tagged as that in the same tmux call that
+// creates it, so there is no moment when it exists and is not known.
 //
-// tmux cannot switch a client across machines, so the attachment is wrapped
-// in a local session. After that the row is an ordinary local session: every
-// later switch is an instant switch-client with no special case in the UI.
-// Idempotent: a second enter reuses the existing proxy.
+// tmux cannot switch a client across machines; a local session wrapping the
+// attachment is what makes a far session something switch-client can reach.
+func openView(host, name string) (viewAt, error) {
+	label := viewLabel(host, name)
+	for n := 1; ; n++ {
+		s := label
+		if n > 1 {
+			// The plain label is some other session's name, a shell
+			// tmux-resurrect restored for one. It is not ours to move.
+			s = fmt.Sprintf("%s-%d", label, n)
+		}
+		args := append([]string{"new-session", "-d", "-P", "-F", "#{session_id}|#{pane_id}", "-s", s}, viewCommand(host, name)...)
+		// No target: straight after new-session these land on its pane.
+		args = append(args, ";", "set-option", "-p", tagHost, host, ";", "set-option", "-p", tagSession, name)
+		out, err := exec.Command("tmux", args...).CombinedOutput()
+		text := strings.TrimSpace(string(out))
+		if err == nil {
+			id, pane, _ := strings.Cut(lastLine(text), "|")
+			return viewAt{session: id, pane: pane, front: true}, nil
+		}
+		if !strings.Contains(text, "duplicate session") || n == 9 {
+			return viewAt{}, fmt.Errorf("%w: %s", err, lastLine(text))
+		}
+	}
+}
+
+// AttachRemote switches to a remote session through its view here, opening
+// one first when there is none. Idempotent: a second enter reuses the view.
 func AttachRemote(host, name string) error {
 	if nested() {
 		return logged("attach-remote", refuseNested(), "host", host, "session", name)
 	}
-	proxy := ProxyName(host, name)
-	switch {
-	case !hasSession(proxy):
-		if err := run("tmux", "new-session", "-d", "-s", proxy, proxyCommand(host, name)); err != nil {
-			return logged("attach-remote", err, "host", host, "session", name)
+	v, err := findView(host, name)
+	if err == nil && v.session == "" {
+		if v, err = openView(host, name); err == nil {
+			Log.Info("attach-remote", "host", host, "session", name, "view", v.session)
 		}
-		Log.Info("attach-remote", "host", host, "session", name, "proxy", proxy)
-	case !holdsProxy(proxy):
-		// Not ours to kill, and switching to it would show a local shell
-		// where the far session was asked for.
-		err := fmt.Errorf("%s here is a local session, not a view of %s: kill or rename it, then open %s again", proxy, host, name)
+	}
+	if err != nil {
 		return logged("attach-remote", err, "host", host, "session", name)
 	}
-	return Switch(proxy)
+	args := []string{"switch-client", "-t", v.session}
+	if v.front {
+		// Every time, not only the first: it also covers a view whose
+		// options something else reset.
+		args = append(append(stepAside(v.session), ";"), args...)
+	}
+	return logged("switch", run("tmux", args...), "host", host, "session", name, "view", v.session)
 }
 
-// holdsProxy reports whether any pane of a local session is one of our ssh
-// attachments. Wider than isProxy on purpose: a view with a local window in
-// front is still the view to go back to, just not one to step aside in.
-func holdsProxy(name string) bool {
-	out, _ := tmuxRead("list-panes", "-s", "-t", exact(name)+":", "-F", "#{pane_start_command}").Output()
-	return strings.Contains(string(out), controlPath)
-}
-
-// proxyCommand is what a proxy session runs: ssh, attached to the far session.
+// viewCommand is what a view's pane runs: ssh, attached to the far session.
+//
+// Separate arguments, which tmux runs as they are. The user's default-shell
+// never sees them, so nothing here is quoted for it; only the far command is
+// a string, for the far login shell.
 //
 // -u because ssh carries no locale here (no SendEnv by default, and a
 // non-login shell on macOS sets none), and a tmux client that cannot tell its
@@ -285,47 +369,28 @@ func holdsProxy(name string) bool {
 // depends on the version: 3.4 does not pick the last. Only when a client is
 // attached here: with none, switch-client would move whichever client it
 // found.
-//
-// tmux hands this to the user's default-shell, so it stays as plain as it
-// was: one level of quoting, ";" and "$VAR". sh, bash and zsh split it the
-// same way (checked). Wrapping it in sh -c would quote the quotes, and fish
-// reads a backslash inside single quotes as an escape. fish itself has not
-// been run against it.
-func proxyCommand(host, name string) string {
-	remote := remotePrelude + "tmux -u attach -t " + quote(exact(name))
-	back := `tmux if-shell -t "$TMUX_PANE" -F '#{session_attached}' 'switch-client -l'`
-	return "ssh " + strings.Join(sshArgs(host), " ") + " -t " + quote(remote) + "; " + back
+func viewCommand(host, name string) []string {
+	far := remotePrelude + "tmux -u attach -t " + quote(exact(name))
+	back := `"$@"; tmux if-shell -t "$TMUX_PANE" -F '#{session_attached}' 'switch-client -l'`
+	return append(append([]string{"sh", "-c", back, "sessui", "ssh"}, sshArgs(host)...), "-t", far)
 }
 
-// isProxy reports whether a local session is one of ours looking at a remote
-// one. By what it runs, not by its name: anyone may call a session "box/api",
-// and stepping aside in that would leave it with no prefix at all. A proxy
-// the user has since opened a local window in reads as ordinary for the same
-// reason, as long as that window is the one in front.
-func isProxy(name string) bool {
-	if !strings.Contains(name, ProxySep) {
-		return false // the usual switch pays nothing for this
-	}
-	out, _ := tmuxRead("display-message", "-p", "-t", exact(name)+":", "#{pane_start_command}").Output()
-	return strings.Contains(string(out), controlPath)
-}
-
-// proxyTable is a key table with nothing bound in it.
+// proxyTable is the key table a view uses: empty but for what sessui.tmux
+// binds in it.
 const proxyTable = "sessui-remote"
 
 // stepAside is the tmux commands that take the local tmux out of the way in a
-// proxy session, so the user is only ever talking to one tmux: the far one.
+// view (session is its tmux id), so the user is only ever talking to one tmux: the far one.
 // No prefix and an empty key table send every key and click through, no
 // status line leaves the far one as the only one, and detach-on-destroy off
-// is the way back: detaching over there closes the proxy and lands the
+// is the way back: detaching over there closes the view and lands the
 // client on the session it was in before, still attached here.
 //
 // All of it is per session; nothing about the user's other sessions changes.
-// What it costs: the local copy mode cannot be reached in a proxy, so copying
+// What it costs: the local copy mode cannot be reached in a view, so copying
 // there is the far tmux's, and reaches this machine's clipboard only when the
 // local tmux has set-clipboard on.
-func stepAside(proxy string) []string {
-	target := exact(proxy) + ":" // set-option wants the colon to read "=name" as a session
+func stepAside(session string) []string {
 	var args []string
 	for _, o := range [][2]string{
 		{"prefix", "None"}, {"prefix2", "None"}, {"key-table", proxyTable},
@@ -334,7 +399,7 @@ func stepAside(proxy string) []string {
 		if args != nil {
 			args = append(args, ";")
 		}
-		args = append(args, "set-option", "-t", target, o[0], o[1])
+		args = append(args, "set-option", "-t", session, o[0], o[1])
 	}
 	return args
 }
@@ -355,7 +420,7 @@ func refuseNested() error {
 }
 
 // nested reports whether the client that opened sessui is itself shown inside
-// another tmux, which is what a proxy session on someone's own machine is.
+// another tmux, which is what a view on someone's own machine is.
 // Opening a remote session from here would put a third tmux inside the
 // second, or lead back to the machine the user is sitting at over two hops.
 //
@@ -401,15 +466,23 @@ func runOn(host string, args ...string) error {
 }
 
 // KillOn kills a session on host ("" = local). A killed remote session's
-// local proxy needs no cleanup: its ssh exits, the pane closes, and tmux
-// drops the session with its last window.
+// view here needs no cleanup: its ssh exits, the pane closes, and tmux drops
+// the session with its last window.
 func KillOn(host, name string) error {
 	return runOn(host, "kill-session", "-t", exact(name))
 }
 
-// RenameOn renames a session on host ("" = local).
+// RenameOn renames a session on host ("" = local). A view open on a far one
+// stays attached to it through the rename, so its tag is told the new name.
 func RenameOn(host, oldName, newName string) error {
-	return runOn(host, "rename-session", "-t", exact(oldName), newName)
+	err := runOn(host, "rename-session", "-t", exact(oldName), newName)
+	if err != nil || host == "" {
+		return err
+	}
+	if v, _ := findView(host, oldName); v.pane != "" {
+		return logged("retag", run("tmux", "set-option", "-p", "-t", v.pane, tagSession, newName), "host", host, "session", newName)
+	}
+	return nil
 }
 
 // Forget drops one session from a host's cached list. The next poll is up to

@@ -45,6 +45,13 @@ type Session struct {
 	// workspace's marker file. "" when the workspace is not a peer workspace.
 	PeerName string
 
+	// ViewHost and ViewSession say a pane of this session is an ssh attachment
+	// to ViewSession on ViewHost: the tags sessui put on that pane when it
+	// opened it (see openView). Merge folds such a session into the far
+	// session's row. On a row from another machine they say the same about
+	// that machine: its window onto somewhere else, not a session of its own.
+	ViewHost, ViewSession string
+
 	// OwedMail is whether PeerName has unread cp3 mail, live or not.
 	OwedMail bool
 
@@ -110,13 +117,11 @@ const (
 	// or error, and one line saying what for. An older tmux expands both to
 	// nothing, which reads as "did not say". The message is free text, so its
 	// pipes are swapped out before it can split the record.
-	paneFormat = "#{session_id}|#{window_active}|#{pane_active}|#{window_bell_flag}|#{pane_id}|#{pane_height}|#{pane_program_state}|#{s/[|]/¦/:pane_program_message}|" + paneCommand + "|#{pane_current_path}|#{pane_title}"
-
-	// paneCommand is what a pane is running. A proxy's pane always reads as
-	// ssh: it is started as "ssh ...; tmux ..." so that it can send its
-	// client back when ssh ends, and tmux then names the pane after the shell
-	// holding that list, which says nothing. Session.View depends on this.
-	paneCommand = "#{?#{m:*" + controlPath + "*,#{pane_start_command}},ssh,#{pane_current_command}}"
+	//
+	// The two tags are what make a pane a view (see openView); every other
+	// pane expands them to nothing. Their pipes are swapped out like the
+	// message's, and tagText is the same swap for a name they are compared to.
+	paneFormat = "#{session_id}|#{window_active}|#{pane_active}|#{window_bell_flag}|#{pane_id}|#{pane_height}|#{pane_program_state}|#{s/[|]/¦/:pane_program_message}|#{s/[|]/¦/:" + tagHost + "}|#{s/[|]/¦/:" + tagSession + "}|#{pane_current_command}|#{pane_current_path}|#{pane_title}"
 
 	// capturePaneLines is how much of an agent pane's tail is read to tell
 	// Working from Idle.
@@ -148,9 +153,11 @@ func ListFast() ([]Session, error) {
 	return sessions, nil
 }
 
-// here is the session the client was in at the last read. The list leaves it
-// out, and Merge leaves out the far session it is a view of.
-var here atomic.Pointer[string]
+// here is the far session the client was looking at through a view at the
+// last read, zero when it was in an ordinary session. The list already leaves
+// out the session the client is in; Merge leaves out this one for the same
+// reason.
+var here atomic.Pointer[view]
 
 // tmuxReading is one read of the tmux server: everything a list build needs
 // from it, out of one process.
@@ -178,6 +185,9 @@ type tmuxReading struct {
 func readTmux(speculate []agentPaneRef) (tmuxReading, error) {
 	args := []string{
 		"display-message", "-p", "#{client_session}", ";",
+		// Only with a client: without one tmux answers for whichever session
+		// it likes best, and that far session would go missing from the list.
+		"display-message", "-p", "#{?client_session,#{" + tagHost + "}|#{" + tagSession + "},}", ";",
 		"display-message", "-p", listMarkerSessions, ";",
 		"list-sessions", "-F", sessionFormat, ";",
 		"display-message", "-p", listMarkerPanes, ";",
@@ -210,8 +220,10 @@ func readTmux(speculate []agentPaneRef) (tmuxReading, error) {
 		return tmuxReading{}, errors.Join(errors.New("tmux batch: pane marker missing"), runErr)
 	}
 
+	current, tags, _ := strings.Cut(current, "\n")
+	host, far, _ := strings.Cut(strings.TrimSpace(tags), "|")
+	here.Store(&view{host: host, session: tagText(far)})
 	reading := tmuxReading{current: strings.TrimSpace(current), sessOut: sessOut, paneOut: rest}
-	here.Store(&reading.current)
 	if len(speculate) > 0 {
 		// The marker is printed before the first capture runs, so the panes end
 		// where it appears whether or not the captures that follow survived.
@@ -470,21 +482,8 @@ func hasSession(name string) bool {
 }
 
 // Switch makes tmux switch the client to the named session.
-//
-// A proxy for a remote session is entered here too, the second time and every
-// time after: once it exists it is a local row like any other. So this is
-// where the local tmux steps aside in it, which also covers a proxy an older
-// sessui left on the server.
 func Switch(name string) error {
-	args := []string{"switch-client", "-t", exact(name)}
-	proxy := isProxy(name)
-	if proxy {
-		if nested() {
-			return logged("switch", refuseNested(), "session", name, "proxy", true)
-		}
-		args = append(append(stepAside(name), ";"), args...)
-	}
-	return logged("switch", run("tmux", args...), "session", name, "proxy", proxy)
+	return logged("switch", run("tmux", "switch-client", "-t", exact(name)), "session", name)
 }
 
 // New creates a detached session named name and switches the client to it.
@@ -537,7 +536,7 @@ func Build(sessOut, paneOut string, fleet peerFleet, current string) ([]Session,
 	for _, m := range metas {
 		names[m.id] = m.name
 	}
-	cwds, apps, bell, agentPane, titles, said := parsePanes(paneOut, names)
+	cwds, apps, bell, agentPane, titles, said, views := parsePanes(paneOut, names)
 	peersByCWD, peersByName := indexPeers(fleet)
 
 	sessions := make([]Session, 0, len(metas))
@@ -572,6 +571,8 @@ func Build(sessOut, paneOut string, fleet peerFleet, current string) ([]Session,
 			LastAttached: m.lastAttached,
 			Windows:      m.windows,
 			CWD:          cwd,
+			ViewHost:     views[m.name].host,
+			ViewSession:  views[m.name].session,
 			Apps:         apps[m.name],
 			Agent:        agent,
 			State:        state,
@@ -775,14 +776,16 @@ func parseSessions(raw string) []sessionMeta {
 // the cwd (active window's pane, else the first seen), the distinct non-shell
 // commands in first-seen order, whether any window's bell is set, and the
 // agent pane's id and title -- the focused pane if it runs the agent, else
-// the first agent pane seen -- and the most urgent state any pane reported.
-func parsePanes(raw string, names map[string]string) (cwds map[string]string, apps map[string][]string, bell map[string]bool, agentPane map[string]agentPaneRef, titles map[string]string, said map[string]reported) {
+// the first agent pane seen -- the most urgent state any pane reported, and
+// the far session a pane is a view of.
+func parsePanes(raw string, names map[string]string) (cwds map[string]string, apps map[string][]string, bell map[string]bool, agentPane map[string]agentPaneRef, titles map[string]string, said map[string]reported, views map[string]view) {
 	cwds = map[string]string{}
 	apps = map[string][]string{}
 	bell = map[string]bool{}
 	agentPane = map[string]agentPaneRef{}
 	titles = map[string]string{}
 	said = map[string]reported{}
+	views = map[string]view{}
 
 	fallbackCWD := map[string]string{}
 	activeCWD := map[string]bool{}
@@ -794,8 +797,8 @@ func parsePanes(raw string, names map[string]string) (cwds map[string]string, ap
 		if line == "" {
 			continue
 		}
-		f := strings.SplitN(line, "|", 11)
-		if len(f) != 11 {
+		f := strings.SplitN(line, "|", 13)
+		if len(f) != 13 {
 			continue
 		}
 		name, ok := names[f[0]]
@@ -803,7 +806,10 @@ func parsePanes(raw string, names map[string]string) (cwds map[string]string, ap
 			continue // a session created between the two listings; the next reload has it
 		}
 		windowActive, paneActive, bellFlag := f[1] == "1", f[2] == "1", f[3] == "1"
-		cmd, path, title := f[8], f[9], f[10]
+		cmd, path, title := f[10], f[11], f[12]
+		if _, ok := views[name]; !ok && f[8] != "" {
+			views[name] = view{host: f[8], session: f[9]}
+		}
 		// A height that will not parse costs the batched capture, nothing else:
 		// zero fails the batch's arithmetic and sends it down the per-pane path.
 		// The row itself still carries this session's cwd, apps and agent, so
@@ -866,7 +872,7 @@ func parsePanes(raw string, names map[string]string) (cwds map[string]string, ap
 		}
 	}
 
-	return cwds, apps, bell, agentPane, titles, said
+	return cwds, apps, bell, agentPane, titles, said, views
 }
 
 // humanizeDuration renders a span compactly: "now", "8s", "3m", "2h", "5d", "3w".

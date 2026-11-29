@@ -182,14 +182,36 @@ because a sleeping laptop drops the SYN rather than refusing it.
 `Model.watcher` is a pointer: `Watcher` holds a mutex and bubbletea passes
 Models by value.
 
-### Attaching — proxy, don't mirror
+### Attaching — a view, tagged
 
 tmux cannot switch a client across machines, so `AttachRemote` wraps the ssh
-attachment in a local session named `host/name`. After that the row is an
-ordinary local session: every later switch is an instant `switch-client`.
-`Merge` drops a remote session whose proxy already exists locally.
+attachment in a local session, a view, and switches to that. Every later
+switch is an instant `switch-client`.
 
-A proxy is two tmuxes deep, and the user should only ever feel one. So
+What makes a session a view is two user options on the ssh pane,
+`@sessui-host` and `@sessui-session`, set by the same tmux call that creates
+it (`openView`). That is the only record. The pane format carries the tags, so
+the list read sessui already makes is also where views are found, and
+`findView` reads them alone when an action needs the answer now. Nothing reads
+a session's name or its command: the name (`host/name`) is a label for tmux's
+own screens, and a view is targeted by its session id.
+
+`Merge` folds a view into the far session's row. The row is the far session,
+with what its own machine reports. So a session reads the same before and
+after it is opened, and kill and rename always act on the far session. A view whose machine has stopped answering still gets a
+row, because the view is the way in. A far machine's own views arrive tagged
+too and are left out: one is that machine's window onto somewhere else, and
+opening it would be a view of a view.
+
+A tag lives on the pane and dies with it. tmux-resurrect restores an open view
+as a plain shell under the same name, and that shell has no tags, so it is the
+local session it looks like. A new view takes the next free name beside it.
+
+The view's command is given to tmux as separate arguments, which it runs
+directly: the user's default-shell never parses it. Only the far command is a
+string, for the far login shell.
+
+A view is two tmuxes deep, and the user should only ever feel one. So
 `stepAside` turns the local one off in that session alone: `prefix None`, an
 empty `key-table`, `status off`. Every key and mouse event then falls through
 to the pane, which is the far tmux.
@@ -204,7 +226,7 @@ tmux's. The tables are the plugin's, not the binary's: it knows the key and
 the popup command, and a server-wide table reaches views that are already
 open.
 
-The other way back is a detach over there, which ends ssh. The proxy's own
+The other way back is a detach over there, which ends ssh. The view's own
 command then sends the client to its last session (`switch-client -l`, only
 when a client is attached, or it would move one that is elsewhere).
 `detach-on-destroy off` stays as the fallback, but on its own it is not
@@ -215,35 +237,21 @@ The far side attaches with `tmux -u`. ssh carries no locale by default, and a
 tmux client that cannot tell its terminal is UTF-8 draws every non-ASCII
 character as `_`.
 
-A proxy is told from a session that only has a proxy's name by what it runs,
-in three places that each need a different answer. `isProxy` (step aside?)
-looks at the pane in front. `holdsProxy` (is the name ours to reuse?) looks at
-every pane, and `AttachRemote` refuses a name held by anything else rather
-than switch into a local shell. `Session.View` (one row or two, and which
-machine?) uses what the list already knows, that the session runs ssh. The
-pane format reports a proxy's pane as `ssh` by its start command, because its
-command is a list (`ssh ...; tmux ...`) and tmux names the pane after the
-shell holding it.
-tmux-resurrect is why all three matter: it restores a proxy as a shell under
-the same name.
-
-This happens in `Switch`, not in `AttachRemote`: once a proxy exists its row
-is local, so `Switch` is the only door the second time. `isProxy` tells one by
-what its pane was started with (our ssh control path), never by its name, so
-a session someone happened to call `box/api` keeps its prefix, and a proxy
-left by an older sessui is stepped aside in the next time it is entered.
+The stepping aside happens in `AttachRemote`, every time a view is entered
+and its ssh pane is the one in front. A view with a local window opened in
+front of it is still found and switched to, but keeps its prefix there.
 
 The far machine needs nothing for this. When it does run sessui, the key
 binding tells it whether the client that pressed the key is itself inside
 another tmux (`SESSUI_NESTED`, from `#{client_termtype}`: a terminal answers
 with its name, and tmux answers "tmux"). The binding has to say it because
 one session can hold a nested client and a direct one at once. From a nested
-view `AttachRemote`, `NewRemote` and a `Switch` to an open proxy refuse: a
+view `AttachRemote` and `NewRemote` refuse: a
 third layer, or a hop back to the machine the user is sitting at, is never
 what they meant.
 
-The separator is `/`, not `:` — tmux accepts a session named `host:name` and
-then cannot target it, because `:` is its session:window separator.
+The label is `host/name` with `:` and `.` swapped for `_`: tmux 3.4 rewrites
+both in a session name, and 3.8 keeps a `:` it then cannot target.
 
 ### Actions know which machine they are on
 

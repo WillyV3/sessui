@@ -736,17 +736,18 @@ func TestTheFramePaintsItsOwnGround(t *testing.T) {
 	}
 }
 
-// Only a live view carries the far machine's name. A local session that just
-// has a view's name is on this machine and says so.
-func TestOnlyALiveViewIsOnTheFarMachine(t *testing.T) {
-	name := session.ProxyName("mac", "work")
-	if got := sessionMachine(session.Session{Name: name, Apps: []string{"ssh"}}); got != "mac" {
-		t.Errorf("a live view is on %q, want mac", got)
+// Killing a far session happens on its machine, whether or not it is open
+// here, so the prompt says where.
+func TestKillPromptNamesTheMachine(t *testing.T) {
+	m := New()
+	far := killOverlay(m.huhTheme, 80, "work", "mac", func(string) error { return nil })
+	far.Init()
+	if !strings.Contains(far.View(), "kill work on mac?") {
+		t.Errorf("far kill prompt: %q", far.View())
 	}
-	if got := sessionMachine(session.Session{Name: name, Apps: []string{"nvim"}}); got != "" {
-		t.Errorf("a local shell named %s is on %q, want this machine", name, got)
-	}
-	if got := sessionMachine(session.Session{Name: "work", Host: "mac"}); got != "mac" {
-		t.Errorf("a remote row is on %q", got)
+	local := killOverlay(m.huhTheme, 80, "work", "", func(string) error { return nil })
+	local.Init()
+	if !strings.Contains(local.View(), "kill work?") {
+		t.Errorf("local kill prompt: %q", local.View())
 	}
 }

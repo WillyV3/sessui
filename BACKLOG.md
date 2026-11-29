@@ -21,8 +21,8 @@ before exposing it.
 with `capture-pane`, so that half rests on the code path being identical rather
 than on a measurement.
 
-**Proxy cleanup is reasoned, not tested.** Killing a remote session should end
-its local proxy: the ssh exits, the pane closes, tmux drops the session with its
+**View cleanup is reasoned, not tested.** Killing a remote session should end
+its view here: the ssh exits, the pane closes, tmux drops the session with its
 last window. That chain is argued in a comment and never actually watched.
 
 **What a program reports needs a tmux that is not released yet.** tmux main
@@ -45,30 +45,23 @@ instead — the cost is that picking one implies watching it.
 `classifyAgents()`. Concurrency would roughly halve the full load — but
 `ListFast` already paints first, so nobody is waiting on this.
 
-**A proxy session on another machine is listed there as a session.** Watch
-machine B from machine A while A has `B/work` open, and B's list shows A's
-`B/work` as a remote row. It is a view, not a session; opening it is a round
-trip to where you already are. Refused from a nested view, still offered from
-B's own terminal.
-
 **A key bound by hand does not carry `SESSUI_NESTED`.** Only the binding
 `sessui.tmux` makes says whether the client is inside another tmux, so a
 hand-written `display-popup` binding gets no refusal and can still nest.
 
-**A leftover shell with a view's name has to be cleared by hand.**
-tmux-resurrect restores every open view as one. sessui refuses to open the far
-session until it is killed or renamed, because the session is the user's and
-may hold work. Replacing one whose every pane is an idle shell would make it
-automatic.
+**A view opened before v0.4.18 is not known as one.** It has no tags, so it
+lists as a local session beside the far session it shows, and opening that far
+session again makes a second connection. Closing the old view ends it. Tagging
+old views on first run would hide this for one upgrade.
 
-**A view opened before v0.4.17 keeps its old command.** No `-u` and no
-`switch-client -l` until it is closed and opened again.
+**The far command has not been run under fish or nushell.** ssh hands it to
+the far login shell. It is plain POSIX (`export`, `||`, `{ }`), which fish
+does not accept in full. The local side no longer involves a shell at all.
 
-**The view's command has not been run under fish or nushell.** tmux runs it
-with the user's default-shell. sh, bash and zsh split it identically; it keeps
-to one level of quoting because fish reads `\'` inside single quotes
-differently. A session name containing a single quote already needed two
-levels before this, so that case is likely broken under fish.
+**A leftover shell from tmux-resurrect stays until it is killed.** It is the
+user's session and may hold work, so sessui opens the real view beside it
+(`host/name-2`) and leaves it. Removing one whose every pane is an idle shell
+would make the cleanup automatic.
 
 **A prefix chord in a view is replayed, not passed through.** Checked for
 keys (`prefix c`, `prefix d`, `prefix prefix`) on tmux 3.4 and 3.8. What `Any`
@@ -81,4 +74,8 @@ authenticated socket alive for a minute. Mode 0600, owned by you, namespaced
 makes. On a box where root is not you, it is a real widening that sessui makes
 on the user's behalf. Documented in SECURITY.md; a config key to turn it off
 would be better than a paragraph.
-- A view can drift from its name: a far-side session switch (far sessui, or `prefix (`) moves the view's client, so `host/a` ends up showing `host/b`. Seen 2026-11-28: `macbook1/cad-guy` showing the Mac's `home`. Not handled.
+**A view can drift from its tag.** A session switch made on the far side
+(`prefix (`, `)`, `L`, `w`, or the far sessui) moves the view's client, so the
+row for `a` leads to a view now showing `b`. tmux has no way to pin a client to
+a session. Seen 2026-11-28: a view of the Mac's `cad-guy` showing its `home`.
+Not handled; binding those chords to this machine would close most of it.

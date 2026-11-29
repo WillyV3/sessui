@@ -70,9 +70,10 @@ different problems.
 Outside tmux, `sessui -hosts` prints the same thing as text: every host, its
 sessions, or why it did not answer.
 
-`enter` on a remote session attaches over ssh inside a local session named
-`host/name`. After that it's a normal local session — instant to switch back to,
-and it stops showing twice. Kill and rename work on it too.
+`enter` on a remote session attaches over ssh. Going back to it later is
+instant: the connection stays open in the background. The session is one row
+before and after, under its own name on its own machine. Kill and rename act
+on the session itself, on its machine, and the kill prompt says which.
 
 Inside a remote session there is one tmux, the far one. Your local tmux steps
 aside for that session: its prefix, its shortcuts and its status line are off,
@@ -92,10 +93,12 @@ own gets the bare view, where the far machine's keys are all there is.
   your local tmux.conf; tmux's default keeps it on the far machine.
 - **Stuck connection:** `enter` `~` `.` makes ssh hang up, which does the same.
   A dead connection also closes by itself after about 45 seconds.
-- **After a tmux restart:** tmux-resurrect brings a view back as a plain shell
-  with the view's name (`host/name`). sessui lists it as the local session it
-  now is, keeps offering the real one on its machine, and will not open the
-  real one until that leftover is killed (`^x`) or renamed.
+- **After a tmux restart:** tmux-resurrect brings an open remote session back
+  as a plain local shell named `host/name`. It is listed as the local session
+  it now is, and the real one opens beside it. Kill the leftover when you
+  like (`^x`).
+- **Upgrading from v0.4.17 or older:** a remote session that was open across
+  the upgrade shows twice until it is closed (`prefix d` inside it).
 - **sessui on the far machine too:** you only reach its list from inside a
   view when the two machines have different prefixes, or with a binding of
   your own. Its own sessions switch as usual. It will not open a session on a

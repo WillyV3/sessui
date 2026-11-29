@@ -257,16 +257,6 @@ var localMachine = func() string {
 	return short
 }()
 
-// sessionMachine is which computer a session is on. A remote session carries
-// its Host; a view of one is a local session whose origin lives in its name.
-// Only a live view: a local session that merely has such a name (one of your
-// own, or a view tmux-resurrect brought back as a shell) is on this machine.
-func sessionMachine(s session.Session) string {
-	if s.Host != "" {
-		return s.Host
-	}
-	if host, _, ok := strings.Cut(s.Name, session.ProxySep); ok && s.View() {
-		return host
-	}
-	return ""
-}
+// sessionMachine is which computer a session is on: its Host, "" for this
+// one. A far session open here is still a far row (see session.Merge).
+func sessionMachine(s session.Session) string { return s.Host }
