@@ -73,6 +73,7 @@ const (
 	rowBorder
 	rowTheme
 	rowIcons
+	rowAlert
 	rowHosts
 	rowLast = rowHosts
 )
@@ -181,6 +182,9 @@ type columnEditor struct {
 	transparent bool
 	// borderless swaps tmux's popup border for a flush edge; next open too.
 	borderless bool
+	// flash is whether a session that needs the user flashes its whole row.
+	// Unlike the popup's look it shows at once.
+	flash bool
 
 	row         editorRow
 	cursor      int  // index into order; on a visible entry while row == rowStrip
@@ -218,6 +222,12 @@ func (e *columnEditor) withPopupLook(transparent, borderless bool) *columnEditor
 
 // withHosts hands the editor the discovered machines, the watched ones, and
 // the cache to read reachability from.
+// withFlash seats the editor on the saved alert.
+func (e *columnEditor) withFlash(flash bool) *columnEditor {
+	e.flash = flash
+	return e
+}
+
 func (e *columnEditor) withHosts(hosts, watched []string, w *session.Watcher) *columnEditor {
 	e.hosts, e.watcher = hosts, w
 	e.hostWatched = make(map[string]bool, len(watched))
@@ -391,6 +401,8 @@ func (e *columnEditor) move(delta int) {
 	case rowIcons:
 		e.icons = cycleGlyphs(e.icons)
 		e.tint()
+	case rowAlert:
+		e.flash = !e.flash
 	}
 }
 
@@ -519,7 +531,7 @@ func (e *columnEditor) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		e.resize(-1)
 	case "ctrl+r":
 		e.reset(defaultColumnSettings())
-		e.popupWidth, e.transparent, e.borderless = popupWidthDefault, false, false
+		e.popupWidth, e.transparent, e.borderless, e.flash = popupWidthDefault, false, false, false
 		e.theme.Palette, e.icons = paletteAuto, glyphsNerd
 		e.tint()
 	case "ctrl+z":
@@ -550,7 +562,7 @@ func (e *columnEditor) result() (finished bool, apply tea.Cmd) {
 	if e.abandoned {
 		return true, nil
 	}
-	msg := editorAppliedMsg{columns: e.Result(), popupWidth: e.popupWidth, transparent: e.transparent, borderless: e.borderless, theme: e.theme, icons: e.icons, hosts: e.hostResult()}
+	msg := editorAppliedMsg{columns: e.Result(), popupWidth: e.popupWidth, transparent: e.transparent, borderless: e.borderless, flash: e.flash, theme: e.theme, icons: e.icons, hosts: e.hostResult()}
 	return true, func() tea.Msg { return msg }
 }
 
@@ -576,7 +588,7 @@ func (e *columnEditor) ShortHelp() []key.Binding {
 	case rowWidth:
 		resize.SetHelp("+/-", "adjust")
 		bindings = []key.Binding{rows, resize}
-	case rowFill, rowBorder, rowTheme, rowIcons:
+	case rowFill, rowBorder, rowTheme, rowIcons, rowAlert:
 		move.SetHelp("←→", "choose")
 		bindings = []key.Binding{rows, move}
 	}
@@ -726,6 +738,17 @@ func (e *columnEditor) renderIconsRow(width int) string {
 	return e.controlRow("icons", e.valueCell(string(e.icons), e.row == rowIcons), hint, width)
 }
 
+// renderAlertRow is what draws the eye to a session that needs the user: its
+// status cell and icon blinking, or its whole row.
+func (e *columnEditor) renderAlertRow(width int) string {
+	value := "status"
+	if e.flash {
+		value = "whole row"
+	}
+	hint := "what flashes when a session needs you · ←→ to change"
+	return e.controlRow("alert", e.valueCell(value, e.row == rowAlert), hint, width)
+}
+
 // valueCell is a control row's single value: highlighted while its row has
 // the cursor, faint otherwise.
 func (e *columnEditor) valueCell(value string, selected bool) string {
@@ -764,6 +787,7 @@ func (e *columnEditor) View() string {
 		e.renderBorderRow(width),
 		e.renderThemeRow(width),
 		e.renderIconsRow(width),
+		e.renderAlertRow(width),
 		e.renderHostsRow(width),
 		"",
 		e.preview(e.styles, layout),

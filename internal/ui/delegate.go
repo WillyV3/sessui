@@ -41,6 +41,8 @@ type rowDelegate struct {
 	layout tableLayout
 	// marqueeFrame drives the selected row's scroll -- see marqueeCell.
 	marqueeFrame int
+	// flash is Config.Flash: see cell.flash.
+	flash bool
 }
 
 func (d *rowDelegate) Height() int                         { return 1 }
@@ -52,7 +54,7 @@ func (d *rowDelegate) Render(w io.Writer, m list.Model, index int, item list.Ite
 	if !ok {
 		return
 	}
-	c := cell{styles: d.styles, home: d.home, now: time.Now(), session: it.Session, spinner: d.spinner}
+	c := cell{styles: d.styles, home: d.home, now: time.Now(), session: it.Session, spinner: d.spinner, flash: d.flash}
 	fmt.Fprint(w, renderRow(d.layout, c, d.marqueeFrame, index == m.Index()))
 }
 
@@ -106,6 +108,11 @@ func renderRow(l tableLayout, c cell, frame int, selected bool) string {
 		cells = append(cells, marqueeCell(l.widths[i], frame, selected, col.render(c)))
 	}
 	row := lipgloss.JoinHorizontal(lipgloss.Top, cells...)
+	if c.flash && c.session.State == session.StateNotify && blinkOn(c.now) {
+		// The other phase: every cell gives up its own colour for the
+		// needs-you one. Same text and width either way -- see blinkOn.
+		row = c.styles.Error.Render(ansi.Strip(row))
+	}
 	if selected {
 		row = c.styles.selectRow(row)
 	}

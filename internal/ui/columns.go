@@ -56,6 +56,9 @@ type cell struct {
 	now     time.Time
 	session session.Session
 	spinner spinner.Model
+	// flash recolours the whole row of a session that needs the user on the
+	// blink's other phase.
+	flash bool
 }
 
 // tableLayout is the resolved shape of one render: the visible columns and

@@ -62,6 +62,8 @@ type editorAppliedMsg struct {
 	// next open.
 	transparent bool
 	borderless  bool
+	// flash shows at once, in this session.
+	flash bool
 }
 
 // restyle applies a theme choice process-wide -- the glyph set, the icon
@@ -202,7 +204,7 @@ func New() Model {
 	}
 	palette, styles := restyle(cfg.Theme, cfg.Icons)
 	sp := spinner.New(spinner.WithSpinner(spinner.MiniDot))
-	delegate := &rowDelegate{styles: styles, home: home, spinner: sp}
+	delegate := &rowDelegate{styles: styles, home: home, spinner: sp, flash: cfg.Flash}
 
 	l := list.New(nil, delegate, 0, 0)
 	l.Title = "tmux sessions"
@@ -322,6 +324,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		hostsChanged := !slices.Equal(m.cfg.Hosts, msg.hosts)
 		savedFill, savedBorder := m.cfg.Transparent, m.cfg.Borderless
 		m.cfg.Hosts, m.cfg.Transparent, m.cfg.Borderless = msg.hosts, msg.transparent, msg.borderless
+		m.cfg.Flash, m.delegate.flash = msg.flash, msg.flash
 		m.retheme(msg.theme, msg.icons)
 		if err := SaveConfig(m.cfg); err != nil {
 			m.err = err
@@ -587,7 +590,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.overlay = newColumnEditor(m.styles, m.columns, m.showPeer, m.usableWidth(), session.PopupWidth(), m.editorPreview).
 			withTheme(m.cfg.Theme, m.cfg.Icons, func(t ThemeConfig, g glyphSet) Styles { _, s := restyle(t, g); return s }).
 			withHosts(session.DiscoverHosts(), m.cfg.Hosts, m.watcher).
-			withPopupLook(m.cfg.Transparent, m.cfg.Borderless)
+			withPopupLook(m.cfg.Transparent, m.cfg.Borderless).
+			withFlash(m.cfg.Flash)
 		return m, m.overlay.Init()
 
 	}

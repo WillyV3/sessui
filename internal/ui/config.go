@@ -33,6 +33,10 @@ type Config struct {
 	// Borderless swaps tmux's own popup border for a flush edge of blank
 	// cells. Off by default, so the popup looks like every other tmux popup.
 	Borderless bool `json:"borderless,omitempty"`
+	// Flash makes the whole row of a session that needs the user alternate
+	// with the needs-you colour. Off by default: only its status cell and
+	// icon blink.
+	Flash bool `json:"flash,omitempty"`
 }
 
 // ThemeConfig is how the palette is chosen and, optionally, recoloured.

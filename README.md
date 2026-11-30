@@ -134,6 +134,7 @@ Everything else is `~/.config/sessui/config.json`, written for you by `ctrl+e`:
 | `theme.palette` | `auto` \| `terminal` \| `dark` \| `light` | `auto` follows the [Omarchy](https://omarchy.org) theme where there is one, and is `terminal` everywhere else: your terminal's own sixteen colours, so it matches any terminal theme |
 | `transparent` | `false` \| `true` | the popup takes the terminal's background (wallpaper, blur) instead of the palette's; next open (TPM popup, see below) |
 | `borderless` | `false` \| `true` | a flush edge instead of tmux's popup border; next open (TPM popup, see below) |
+| `flash` | `false` \| `true` | a session that needs you flashes its whole row, not only its status cell |
 | `columns` | `[{"id","width"}]` | which columns, in what order |
 | `hosts` | `["alias"]` | machines to watch |
 

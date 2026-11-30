@@ -751,3 +751,81 @@ func TestKillPromptNamesTheMachine(t *testing.T) {
 		t.Errorf("local kill prompt: %q", local.View())
 	}
 }
+
+// With the alert on the whole row, a session that needs the user alternates
+// between its own colours and the needs-you colour, and the text never
+// changes. With it off, or for a session that needs nothing, the row is left
+// alone.
+func TestFlashRecoloursTheWholeRowOfASessionThatNeedsYou(t *testing.T) {
+	was := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.ANSI256) // no terminal, so no styling to compare without one
+	t.Cleanup(func() { lipgloss.SetColorProfile(was) })
+
+	_, styles := restyle(ThemeConfig{Palette: paletteDark}, glyphsASCII)
+	layout := layoutColumns(resolveColumns(defaultColumnSettings(), false), 108)
+	on, off := time.UnixMilli(0), time.UnixMilli(500)
+	asking := session.Session{Name: "api", Agent: true, Apps: []string{"claude"}, State: session.StateNotify, Notice: "answer: tea or coffee?"}
+	row := func(s session.Session, flash bool, now time.Time) string {
+		return renderRow(layout, cell{styles: styles, now: now, session: s, spinner: spinner.New(), flash: flash}, 0, false)
+	}
+
+	lit, resting := row(asking, true, on), row(asking, true, off)
+	if ansi.Strip(lit) != ansi.Strip(resting) || !strings.Contains(ansi.Strip(lit), "api") {
+		t.Fatalf("the phases must differ in colour only:\n%q\n%q", ansi.Strip(lit), ansi.Strip(resting))
+	}
+	if want := styles.Error.Render(ansi.Strip(resting)); lit != want {
+		t.Errorf("the lit phase is not the whole row in the needs-you colour:\n%q", lit)
+	}
+	if resting != row(asking, false, off) {
+		t.Error("the resting phase is not the row's own colours")
+	}
+	if row(asking, false, on) == lit {
+		t.Error("with the alert on the status cell, the whole row still flashes")
+	}
+	quiet := asking
+	quiet.State, quiet.Notice = session.StateIdle, ""
+	if row(quiet, true, on) != row(quiet, false, on) {
+		t.Error("a session that needs nothing flashes")
+	}
+}
+
+// The alert row starts on the status cell, ←→ flips it to the whole row,
+// ctrl+r puts it back. Applied, it shows at once and survives a restart, and
+// the editor reopens on it.
+func TestEditorAlertRowTogglesAppliesAndPersists(t *testing.T) {
+	e := testEditor(112)
+	alert := func() string { return ansi.Strip(e.renderAlertRow(112)) }
+	if e.flash || !strings.Contains(alert(), "status") {
+		t.Fatalf("a new editor flashes the whole row: %q", alert())
+	}
+	e.row = rowAlert
+	press(e, keyOf(tea.KeyRight))
+	if !e.flash || !strings.Contains(alert(), "whole row") {
+		t.Fatalf("→ did not choose the whole row: %q", alert())
+	}
+	if w := lipgloss.Width(alert()); w > 112 {
+		t.Errorf("the alert row is %d wide in a 112 editor", w)
+	}
+	press(e, keyOf(tea.KeyCtrlR))
+	if e.flash {
+		t.Error("ctrl+r left the whole row flashing")
+	}
+
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	m := New()
+	if m.delegate.flash {
+		t.Fatal("a first run flashes the whole row")
+	}
+	m, _ = send(m, editorAppliedMsg{columns: m.columns, popupWidth: popupWidthDefault, flash: true, theme: m.cfg.Theme, icons: m.cfg.Icons, hosts: m.cfg.Hosts})
+	if !m.delegate.flash {
+		t.Fatal("apply did not turn it on in this session")
+	}
+	restarted := New()
+	if !restarted.cfg.Flash || !restarted.delegate.flash {
+		t.Fatalf("after restart: cfg %v, delegate %v", restarted.cfg.Flash, restarted.delegate.flash)
+	}
+	restarted, _ = send(restarted, keyOf(tea.KeyCtrlE))
+	if e, ok := restarted.overlay.(*columnEditor); !ok || !e.flash {
+		t.Error("the editor did not reopen on the whole row")
+	}
+}
