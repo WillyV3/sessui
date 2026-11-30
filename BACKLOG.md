@@ -79,3 +79,13 @@ would be better than a paragraph.
 row for `a` leads to a view now showing `b`. tmux has no way to pin a client to
 a session. Seen 2026-11-28: a view of the Mac's `cad-guy` showing its `home`.
 Not handled; binding those chords to this machine would close most of it.
+
+## tmux 3.9 draws the popup as a floating pane
+
+Seen on tmux next-3.9 (master, 2026-11-30): `display-popup` is a compatibility
+command for a floating pane, and the options `popup-style`,
+`popup-border-style` and `popup-border-lines` are gone. The key still opens
+sessui and Esc closes it. Not checked there: that `transparent`, the solid
+fill and `borderless` look as they do on 3.8, and what replaces a theme's
+popup colours. A config that sets `popup-border-lines` errors on load.
+

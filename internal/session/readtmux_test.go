@@ -128,6 +128,20 @@ func TestPluginAsksTheBinaryForThePopupFlags(t *testing.T) {
 		return "(none)"
 	}
 
+	// tmux 3.9 draws a popup as a floating pane and has no popup-style or
+	// popup-border-style to hand over. The binary is then asked with both
+	// empty, and the key must still open the popup.
+	if exec.Command("tmux", "show-options", "-gv", "popup-style").Run() != nil {
+		args, err := press()
+		if err != nil {
+			t.Fatalf("no popup styles: the keypress command failed: %v", err)
+		}
+		if s, S := flag(args, "-s"), flag(args, "-S"); s != "popup=" || S != "border=" || args[len(args)-1] != filepath.Join(dir, "sessui") {
+			t.Errorf("no popup styles: display-popup got %q", args)
+		}
+		return
+	}
+
 	set("@thm_bg", "colour236")
 	set("popup-border-style", "fg=#{@thm_bg}")
 	for style, want := range map[string]string{
