@@ -77,3 +77,15 @@ func TestExtractWorkingStatus(t *testing.T) {
 		t.Errorf("got (%q, %q), want (%q, %q)", verb, elapsed, "Precipitating", "2m 17s")
 	}
 }
+
+// A reported message is text from another program. What it cannot be allowed
+// to do is reorder or hide the words of the row it is shown on.
+func TestVisibleDropsWhatDrawsNothing(t *testing.T) {
+	got := visible("approve \u202egnihton\u202c rm\u200b -rf")
+	if want := "approve gnihton rm -rf"; got != want {
+		t.Errorf("visible = %q, want %q", got, want)
+	}
+	if got := visible("approve Bash: make install — 2 files"); got != "approve Bash: make install — 2 files" {
+		t.Errorf("plain text changed: %q", got)
+	}
+}

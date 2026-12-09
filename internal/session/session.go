@@ -16,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 )
 
 // Session is one tmux session with its working directory, the non-shell
@@ -344,6 +345,21 @@ func classifyAgents(sessions []Session, agentPane map[string]agentPaneRef, have 
 			s.WorkingVerb, s.WorkingElapsed = extractWorkingStatus(capture)
 		}
 	}
+}
+
+// visible drops the characters of a reported message that draw nothing and
+// can change how the text around them reads: direction overrides, zero-width
+// marks. The protocol asks this of anything that shows a message outside the
+// program's own terminal, and tmux passes them through.
+// ponytail: all of Unicode's format class goes, so an emoji joined from
+// several comes apart. Keep U+200D if a message ever needs one.
+func visible(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, s)
 }
 
 // peerFleet is what cp3 reported about the fleet.
@@ -835,7 +851,7 @@ func parsePanes(raw string, names map[string]string) (cwds map[string]string, ap
 		// session would blink at the top with nobody asking. The cost is an
 		// agent run through `sh -c` without exec, which tmux also calls a shell.
 		if !shellCommands[cmd] && urgency[f[6]] > urgency[said[name].state] {
-			said[name] = reported{state: f[6], message: f[7]}
+			said[name] = reported{state: f[6], message: visible(f[7])}
 		}
 
 		if !shellCommands[cmd] {
