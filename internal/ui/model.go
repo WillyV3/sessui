@@ -322,6 +322,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// A newly watched host must show its sessions now, not on the next
 		// poll; the editor just probed them, so the reload is a cache read.
 		hostsChanged := !slices.Equal(m.cfg.Hosts, msg.hosts)
+		// A machine taken off the list takes its views here with it.
+		for _, h := range m.cfg.Hosts {
+			if !slices.Contains(msg.hosts, h) {
+				if err := session.CloseViews(h); err != nil {
+					m.err = err
+				}
+			}
+		}
 		savedFill, savedBorder := m.cfg.Transparent, m.cfg.Borderless
 		m.cfg.Hosts, m.cfg.Transparent, m.cfg.Borderless = msg.hosts, msg.transparent, msg.borderless
 		m.cfg.Flash, m.delegate.flash = msg.flash, msg.flash

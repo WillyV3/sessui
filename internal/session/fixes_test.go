@@ -523,3 +523,55 @@ func TestViewCommand(t *testing.T) {
 		t.Errorf("ssh's arguments are not passed one by one: %q", argv)
 	}
 }
+
+// sessui runs in a popup, inside tmux. A view's tags must land on the view,
+// not on the pane sessui was opened from; tags lost that way made every visit
+// open another view (box/api, box/api-2, ...) that nothing knew was one.
+func TestAViewOpenedFromInsideTmuxIsTagged(t *testing.T) {
+	fakeSSH(t)
+	privateServer(t)
+	out, err := exec.Command("tmux", "display-message", "-p", "-t", "=probe:", "#{socket_path},#{pid},0|#{pane_id}").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, pane, _ := strings.Cut(strings.TrimSpace(string(out)), "|")
+	t.Setenv("TMUX", env)
+	t.Setenv("TMUX_PANE", pane)
+
+	AttachRemote("mac", "work")
+	v, err := findView("mac", "work")
+	if err != nil || v.session == "" {
+		t.Fatalf("the view was not found by its tags: %+v %v", v, err)
+	}
+	if got, _ := exec.Command("tmux", "show-options", "-p", "-v", "-t", pane, tagHost).Output(); len(got) > 0 {
+		t.Errorf("the calling pane was tagged as a view of %q", strings.TrimSpace(string(got)))
+	}
+	before := sessionCount(t)
+	AttachRemote("mac", "work")
+	if got := sessionCount(t); got != before {
+		t.Errorf("a second visit made another session: %d, was %d", got, before)
+	}
+}
+
+// Taking a machine off the list closes its views here; nothing else goes.
+func TestUnwatchingAHostClosesItsViews(t *testing.T) {
+	fakeSSH(t)
+	privateServer(t)
+	AttachRemote("mac", "a")
+	AttachRemote("mac", "b")
+	AttachRemote("box", "c")
+	if err := CloseViews("mac"); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a", "b"} {
+		if v, _ := findView("mac", name); v.session != "" {
+			t.Errorf("mac's %s is still open as %s", name, v.session)
+		}
+	}
+	if v, _ := findView("box", "c"); v.session == "" {
+		t.Error("box's view was closed too")
+	}
+	if exec.Command("tmux", "has-session", "-t", "=probe").Run() != nil {
+		t.Error("a local session was closed")
+	}
+}

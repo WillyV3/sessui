@@ -314,8 +314,10 @@ func openView(host, name string) (viewAt, error) {
 			s = fmt.Sprintf("%s-%d", label, n)
 		}
 		args := append([]string{"new-session", "-d", "-P", "-F", "#{session_id}|#{pane_id}", "-s", s}, viewCommand(host, name)...)
-		// No target: straight after new-session these land on its pane.
-		args = append(args, ";", "set-option", "-p", tagHost, host, ";", "set-option", "-p", tagSession, name)
+		// Targeted by the new session's name: with no target they land on the
+		// caller's pane, which inside tmux is sessui's popup, and are lost.
+		at := exact(s) + ":"
+		args = append(args, ";", "set-option", "-p", "-t", at, tagHost, host, ";", "set-option", "-p", "-t", at, tagSession, name)
 		out, err := exec.Command("tmux", args...).CombinedOutput()
 		text := strings.TrimSpace(string(out))
 		if err == nil {
@@ -534,4 +536,22 @@ func errText(err error) string {
 		return ""
 	}
 	return err.Error()
+}
+
+// CloseViews ends every view of host here: what taking it off the list means.
+// Only the local window onto it goes; its sessions over there are untouched.
+func CloseViews(host string) error {
+	out, err := tmuxRead("list-panes", "-a", "-F", viewFormat).Output()
+	if err != nil {
+		return logged("close-views", err, "host", host)
+	}
+	for line := range strings.SplitSeq(string(out), "\n") {
+		if f := strings.SplitN(line, "|", 5); len(f) == 5 && f[3] == host {
+			if err := run("tmux", "kill-session", "-t", f[0]); err != nil {
+				return logged("close-views", err, "host", host, "view", f[0])
+			}
+			Log.Info("close-view", "host", host, "session", f[4], "view", f[0])
+		}
+	}
+	return nil
 }
