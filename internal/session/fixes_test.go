@@ -30,7 +30,7 @@ func TestTargetsNameExactlyOneSession(t *testing.T) {
 	if err := KillOn("", "work"); err == nil {
 		t.Error(`KillOn("", "work") succeeded with no such session`)
 	}
-	if err := RenameOn("", "work", "stolen"); err == nil {
+	if _, err := RenameOn("", "work", "stolen"); err == nil {
 		t.Error(`RenameOn("", "work") succeeded with no such session`)
 	}
 	if !hasSession("work-prod") {
@@ -40,7 +40,7 @@ func TestTargetsNameExactlyOneSession(t *testing.T) {
 		t.Error(`hasSession("box/api") matched "box/api-v2"`)
 	}
 
-	if err := RenameOn("", "work-prod", "work"); err != nil || !hasSession("work") {
+	if _, err := RenameOn("", "work-prod", "work"); err != nil || !hasSession("work") {
 		t.Errorf("an exact rename must still work: %v", err)
 	}
 	if err := KillOn("", "work"); err != nil || hasSession("work") {
@@ -225,7 +225,7 @@ func fakeSSH(t *testing.T) (ran string) {
 	t.Helper()
 	dir := t.TempDir()
 	ran = filepath.Join(dir, "ssh-ran")
-	script := "#!/bin/sh\ncase \"$*\" in *rename-session*) exit 0 ;; esac\ntouch " + ran + "\nexec sleep 60\n"
+	script := "#!/bin/sh\ncase \"$*\" in *rename-session*) printf '%s\\n' \"$*\" | sed -n \"s/.*rename-session -t \\\"\\$id\\\" -- '\\([^']*\\)'.*/\\1/p\"; exit 0 ;; esac\ntouch " + ran + "\nexec sleep 60\n"
 	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -458,7 +458,7 @@ func TestAViewIsItsTagsNotItsName(t *testing.T) {
 	}
 
 	// Renamed over there, the view follows the session, and its tag says so.
-	if err := RenameOn("mac", "work", "job"); err != nil {
+	if _, err := RenameOn("mac", "work", "job"); err != nil {
 		t.Fatalf("RenameOn: %v", err)
 	}
 	if moved, _ := findView("mac", "job"); moved.session != v.session {
@@ -556,7 +556,7 @@ func TestTargetsWithDotsAndColons(t *testing.T) {
 		t.Fatalf("second KillOn(local, app.0): err=%v, app=%v", err, hasSession("app"))
 	}
 
-	if err := RenameOn("", "api:dev", "api-dev"); err != nil {
+	if _, err := RenameOn("", "api:dev", "api-dev"); err != nil {
 		t.Fatalf("RenameOn(local, api:dev): %v", err)
 	}
 	if !hasSession("api") || !hasSession("api-dev") || hasSession("api:dev") {
@@ -728,7 +728,7 @@ func TestRenameLeadingDash(t *testing.T) {
 		if out, err := exec.Command("tmux", "new-session", "-d", "-s", "src", "cat").CombinedOutput(); err != nil {
 			t.Fatalf("local new-session: %v: %s", err, out)
 		}
-		if err := RenameOn("", "src", want); err != nil {
+		if _, err := RenameOn("", "src", want); err != nil {
 			t.Errorf("RenameOn(local, src, %q): %v", want, err)
 			KillOn("", "src")
 			continue
@@ -745,7 +745,7 @@ func TestRenameLeadingDash(t *testing.T) {
 			t.Fatalf("far new-session: %v: %s", err, out)
 		}
 		id := strings.TrimSpace(out)
-		if err := RenameOn("box", "src", want); err != nil {
+		if _, err := RenameOn("box", "src", want); err != nil {
 			t.Errorf("RenameOn(box, src, %q): %v", want, err)
 			farTmux("kill-session", "-t", id)
 			continue
@@ -816,7 +816,7 @@ func TestStaleIDAndMissingIDResolveByExactName(t *testing.T) {
 	if !farHas("other") {
 		t.Fatalf("KillOn on the stale row killed %q, which reused %s", "other", row.ID)
 	}
-	if err := RenameOn(row.Host, row.Name, "stolen"); err == nil {
+	if _, err := RenameOn(row.Host, row.Name, "stolen"); err == nil {
 		t.Errorf("RenameOn on the stale row (id %s) succeeded", row.ID)
 	}
 	if !farHas("other") || farHas("stolen") {
@@ -838,7 +838,7 @@ func TestStaleIDAndMissingIDResolveByExactName(t *testing.T) {
 	if !farHas("app") || farHas("app.0") {
 		t.Errorf("after KillOn(box, app.0): app=%v app.0=%v", farHas("app"), farHas("app.0"))
 	}
-	if err := RenameOn("box", "api:dev", "api-dev"); err != nil {
+	if _, err := RenameOn("box", "api:dev", "api-dev"); err != nil {
 		t.Errorf("RenameOn(box, api:dev): %v", err)
 	}
 	if !farHas("api-dev") || farHas("api:dev") {
@@ -918,13 +918,13 @@ func TestSemicolonSessionName(t *testing.T) {
 	if !hasSession(";") {
 		t.Fatalf(`local New(";") did not create session ";"`)
 	}
-	if err := RenameOn("", ";", "end;"); err != nil {
+	if _, err := RenameOn("", ";", "end;"); err != nil {
 		t.Fatalf(`local RenameOn("", ";", "end;"): %v`, err)
 	}
 	if !hasSession("end;") || hasSession(";") {
 		t.Fatalf(`after local RenameOn("", ";", "end;"): end;=%v ;=%v`, hasSession("end;"), hasSession(";"))
 	}
-	if err := RenameOn("", "end;", ";"); err != nil {
+	if _, err := RenameOn("", "end;", ";"); err != nil {
 		t.Fatalf(`local RenameOn("", "end;", ";"): %v`, err)
 	}
 	if !hasSession(";") {
@@ -954,7 +954,7 @@ func TestSemicolonSessionName(t *testing.T) {
 	}
 
 	// Remote RenameOn to "end;" and back to ";" updates both far session and view tag.
-	if err := RenameOn("box", ";", "end;"); err != nil {
+	if _, err := RenameOn("box", ";", "end;"); err != nil {
 		t.Fatalf(`RenameOn("box", ";", "end;"): %v`, err)
 	}
 	if !farHas("end;") || farHas(";") {
@@ -963,7 +963,7 @@ func TestSemicolonSessionName(t *testing.T) {
 	if v, _ := findView("box", "end;"); v.session == "" {
 		t.Fatalf(`view tag was not updated to "end;"`)
 	}
-	if err := RenameOn("box", "end;", ";"); err != nil {
+	if _, err := RenameOn("box", "end;", ";"); err != nil {
 		t.Fatalf(`RenameOn("box", "end;", ";"): %v`, err)
 	}
 	if !farHas(";") {
@@ -1097,8 +1097,8 @@ func TestNamesWithHashRoundTrip(t *testing.T) {
 			t.Errorf("New(%q): local sessions %q, want %q", tc.typed, got, tc.stored)
 			continue
 		}
-		if err := RenameOn("", tc.stored, renamed); err != nil || !slices.Contains(localNames(), renamedStored) {
-			t.Errorf("RenameOn(local, %q, %q): %v, sessions %q", tc.stored, renamed, err, localNames())
+		if got, err := RenameOn("", tc.stored, renamed); err != nil || got != renamedStored || !slices.Contains(localNames(), renamedStored) {
+			t.Errorf("RenameOn(local, %q, %q): got %q err %v, sessions %q", tc.stored, renamed, got, err, localNames())
 		}
 
 		if err := NewRemote("box", tc.typed); err != nil && !strings.Contains(err.Error(), "no current client") {
@@ -1108,8 +1108,8 @@ func TestNamesWithHashRoundTrip(t *testing.T) {
 			t.Errorf("NewRemote(%q): far sessions %q, want %q", tc.typed, got, tc.stored)
 			continue
 		}
-		if err := RenameOn("box", tc.stored, renamed); err != nil || !slices.Contains(farNames(), renamedStored) {
-			t.Errorf("RenameOn(box, %q, %q): %v, far sessions %q", tc.stored, renamed, err, farNames())
+		if got, err := RenameOn("box", tc.stored, renamed); err != nil || got != renamedStored || !slices.Contains(farNames(), renamedStored) {
+			t.Errorf("RenameOn(box, %q, %q): got %q err %v, far sessions %q", tc.stored, renamed, got, err, farNames())
 		}
 	}
 }
@@ -1142,5 +1142,67 @@ func TestNewRemoteOutlastsHostTimeout(t *testing.T) {
 	}
 	if err := KillOn("box", "work"); err == nil || !strings.Contains(err.Error(), "no answer in") {
 		t.Errorf("KillOn on a slow far side: %v, want a hostTimeout error", err)
+	}
+}
+
+// Renaming a session to a name tmux rewrites (e.g. r\s -> r\\s) returns the
+// stored name and retags any local view with it, so both the watcher cache and
+// reopening the far row match the stored name instead of making a second view.
+func TestRenameRewrittenNameRetagsView(t *testing.T) {
+	farTmux := farSSH(t)
+	privateServer(t)
+
+	if out, err := farTmux("new-session", "-d", "-s", "old", "cat"); err != nil {
+		t.Fatalf("far new-session: %v: %s", err, out)
+	}
+	if err := AttachRemote("box", "old"); err != nil && !strings.Contains(err.Error(), "no current client") {
+		t.Fatalf("AttachRemote(box, old): %v", err)
+	}
+	before, err := findView("box", "old")
+	if err != nil || before.session == "" {
+		t.Fatalf("no view for old: %+v %v", before, err)
+	}
+
+	var w Watcher
+	w.store(RemoteHost{Alias: "box", Seen: time.Now(), Sessions: []Session{{Name: "old", Host: "box"}}})
+
+	stored, err := RenameOn("box", "old", `r\s`)
+	if err != nil {
+		t.Fatalf(`RenameOn(box, old, r\s): %v`, err)
+	}
+	if stored != `r\\s` {
+		t.Fatalf(`RenameOn(box, old, r\s) stored = %q, want %q`, stored, `r\\s`)
+	}
+	w.RenameCached("box", "old", stored)
+	if local, err := ListFast(); err != nil {
+		t.Fatalf("ListFast: %v", err)
+	} else {
+		rows := Merge(local, &w, []string{"box"})
+		var farRows []string
+		for _, r := range rows {
+			if r.Host == "box" {
+				farRows = append(farRows, r.Name)
+			}
+		}
+		if !slices.Equal(farRows, []string{`r\\s`}) {
+			t.Errorf("merged far rows after rename = %q, want [%q]", farRows, `r\\s`)
+		}
+	}
+	after, err := findView("box", `r\\s`)
+	if err != nil || after.session != before.session {
+		t.Fatalf(`view after rename to r\s: got %+v (err=%v), want session %s tagged r\\s`, after, err, before.session)
+	}
+	if err := AttachRemote("box", `r\\s`); err != nil && !strings.Contains(err.Error(), "no current client") {
+		t.Fatalf(`AttachRemote(box, r\\s): %v`, err)
+	}
+	if got := sessionCount(t); got != 2 {
+		t.Errorf("reopening renamed far row made a second view: %d sessions, want 2", got)
+	}
+
+	if out, err := exec.Command("tmux", "new-session", "-d", "-s", "src", "cat").CombinedOutput(); err != nil {
+		t.Fatalf("local new-session: %v: %s", err, out)
+	}
+	if got, err := RenameOn("", "src", `r\s`); err != nil || got != `r\\s` {
+		t.Errorf(`RenameOn("", "src", r\s) = (%q, %v), want (%q, nil)`, got, err, `r\\s`)
 	}
 }

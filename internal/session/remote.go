@@ -537,24 +537,19 @@ func runOn(host string, args ...string) error {
 }
 
 // runOnTarget resolves name to its "$N" id on host at action time and runs
-// tmux <subcmd> -t "$id" <extra...> in one ssh round trip. Failing before
-// acting prevents a stale id from hitting a different session after a server
-// restart, and avoids "=name" fallback where tmux parses ".", ":" and "$".
-func runOnTarget(host, name, subcmd string, extra ...string) error {
+// cmd in one ssh round trip. Failing before acting prevents a stale id from
+// hitting a different session after a server restart, and avoids "=name"
+// fallback where tmux parses ".", ":" and "$".
+func runOnTarget(host, name, op, cmd string) (string, error) {
 	start := time.Now()
-	quoted := make([]string, len(extra))
-	for i, a := range extra {
-		quoted[i] = quote(a)
-	}
-	cmd := "tmux " + subcmd + ` -t "$id"`
-	if len(quoted) > 0 {
-		cmd += " " + strings.Join(quoted, " ")
-	}
 	remote := remotePrelude + remoteLookupID(name) +
 		`[ -n "$id" ] || { printf "can't find session: %s\n" ` + quote(name) + ` >&2; exit 1; }; ` +
 		cmd
-	_, err := runSSH(host, remote, hostTimeout)
-	return timed(subcmd, start, err, "host", host, "session", name)
+	out, err := runSSH(host, remote, hostTimeout)
+	if err == nil && strings.Contains(out, noTmuxMarker) {
+		err = errNoTmux
+	}
+	return out, timed(op, start, err, "host", host, "session", name)
 }
 
 // KillOn kills a session on host ("" = local). A killed remote session's
@@ -568,26 +563,50 @@ func KillOn(host, name string) error {
 		}
 		return runOn("", "kill-session", "-t", target)
 	}
-	return runOnTarget(host, name, "kill-session")
+	_, err := runOnTarget(host, name, "kill-session", `tmux kill-session -t "$id"`)
+	return err
 }
 
-// RenameOn renames a session on host ("" = local). A view open on a far one
-// stays attached to it through the rename, so its tag is told the new name.
-func RenameOn(host, oldName, newName string) error {
+// RenameOn renames a session on host ("" = local) and returns the name tmux
+// stored, which may differ from newName when tmux rewrites it. A view open on
+// a far one stays attached to it through the rename, so its tag is told the
+// stored name.
+func RenameOn(host, oldName, newName string) (string, error) {
 	if host == "" {
 		target, err := resolveLocalTarget(oldName)
 		if err != nil {
-			return logged("rename-session", err, "session", oldName, "to", newName)
+			return "", logged("rename-session", err, "session", oldName, "to", newName)
 		}
-		return runOn("", "rename-session", "-t", target, "--", tmuxName(newName))
+		out, err := tmuxRead("rename-session", "-t", target, "--", tmuxName(newName),
+			";", "display-message", "-p", "-t", target, "#{session_name}").CombinedOutput()
+		if err != nil {
+			if msg := strings.TrimSpace(string(out)); msg != "" {
+				err = fmt.Errorf("%w: %s", err, lastLine(msg))
+			}
+			return "", logged("rename-session", err, "session", oldName, "to", newName)
+		}
+		stored := lastLine(strings.TrimSuffix(string(out), "\n"))
+		if stored == "" {
+			return "", logged("rename-session", errors.New("rename-session printed no session name"), "session", oldName, "to", newName)
+		}
+		return stored, logged("rename-session", nil, "session", oldName, "to", newName, "stored", stored)
 	}
-	if err := runOnTarget(host, oldName, "rename-session", "--", tmuxName(newName)); err != nil {
-		return err
+	out, err := runOnTarget(host, oldName, "rename-session",
+		`tmux rename-session -t "$id" -- `+quote(tmuxName(newName))+
+			` && tmux -u display-message -p -t "$id" '#{session_name}'`)
+	if err != nil {
+		return "", err
+	}
+	stored := lastLine(strings.TrimSuffix(out, "\n"))
+	if stored == "" {
+		return "", logged("rename-session", errors.New("rename-session printed no session name"), "host", host, "session", oldName, "to", newName)
 	}
 	if v, _ := findView(host, oldName); v.pane != "" {
-		return logged("retag", run("tmux", "set-option", "-p", "-t", v.pane, tagSession, tmuxArg(newName)), "host", host, "session", newName)
+		if err := logged("retag", run("tmux", "set-option", "-p", "-t", v.pane, tagSession, tmuxArg(stored)), "host", host, "session", stored); err != nil {
+			return stored, err
+		}
 	}
-	return nil
+	return stored, nil
 }
 
 // Forget drops one session from a host's cached list. The next poll is up to

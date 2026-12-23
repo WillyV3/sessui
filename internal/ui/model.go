@@ -566,13 +566,14 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.overlay = renameOverlay(m.huhTheme, m.contentWidth(), s.Name,
 				reloadCmd(w, m.cfg.Hosts),
 				func(old, new string) error {
-					if err := session.RenameOn(host, old, new); err != nil {
+					stored, err := session.RenameOn(host, old, new)
+					if err != nil {
 						return err
 					}
 					// Correct the cache ourselves: the reload that follows
 					// reads it, and the next poll is up to 15s away.
 					if host != "" {
-						w.RenameCached(host, old, new)
+						w.RenameCached(host, old, stored)
 					}
 					return nil
 				})
