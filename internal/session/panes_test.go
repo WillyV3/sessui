@@ -65,6 +65,24 @@ func TestParsePanesUsesActivePaneCWD(t *testing.T) {
 	}
 }
 
+func TestParseSessionsMultipleAttachedClients(t *testing.T) {
+	const raw = "" +
+		"$0|1700000000|1700000900|0|1|1700000900|detached\n" +
+		"$1|1700000000|1700000900|1|1|1700000900|one\n" +
+		"$2|1700000000|1700000900|2|1|1700000900|two\n"
+
+	metas := parseSessions(raw)
+	if len(metas) != 3 {
+		t.Fatalf("got %d metas, want 3", len(metas))
+	}
+	want := map[string]bool{"detached": false, "one": true, "two": true}
+	for _, m := range metas {
+		if m.attached != want[m.name] {
+			t.Errorf("%s: attached = %v, want %v", m.name, m.attached, want[m.name])
+		}
+	}
+}
+
 func TestBuildExcludesCurrentAndSortsByLastAttached(t *testing.T) {
 	// id|created|activity|attached|windows|last_attached|name
 	sessions := "" +

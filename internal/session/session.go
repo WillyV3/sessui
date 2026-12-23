@@ -822,12 +822,13 @@ func parseSessions(raw string) []sessionMeta {
 		if ts, err := strconv.ParseInt(f[5], 10, 64); err == nil {
 			lastAttached = time.Unix(ts, 0)
 		}
+		attached, _ := strconv.Atoi(f[3])
 		metas = append(metas, sessionMeta{
 			id:           f[0],
 			name:         f[6],
 			created:      time.Unix(created, 0),
 			activity:     time.Unix(activity, 0),
-			attached:     f[3] == "1",
+			attached:     attached > 0,
 			windows:      windows,
 			lastAttached: lastAttached,
 		})
