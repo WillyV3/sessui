@@ -463,6 +463,15 @@ func runSSH(host, remote string) (string, error) {
 	return string(out), nil
 }
 
+// remoteLookupID is a POSIX sh snippet that sets $id to the "$N" id of the
+// session whose name equals name byte for byte, or empty when none matches.
+// Splitting with parameter expansion avoids IFS='|' read stripping a trailing
+// "|", and listing avoids tmux's ".", ":" and "$" target parser.
+func remoteLookupID(name string) string {
+	return `id=$(tmux -u list-sessions -F '#{session_id}|#{session_name}' 2>/dev/null | ` +
+		`while IFS= read -r line; do i=${line%%|*}; s=${line#*|}; [ "$s" = ` + quote(name) + ` ] && { printf '%s\n' "$i"; break; }; done); `
+}
+
 // NewRemote creates a session on host and attaches to it. The session is
 // created detached first, so it survives if the attach fails or the user
 // backs out: a session that exists is recoverable.
@@ -475,11 +484,8 @@ func NewRemote(host, name string) error {
 	// `new-session` fails when the name is taken, and "already there" is no
 	// reason to refuse to take the user to it. Match exact name via
 	// list-sessions instead of has-session -t, which parses ".", ":" and "$".
-	q := quote(name)
-	remote := remotePrelude +
-		`id=$(tmux -u list-sessions -F '#{session_id}|#{session_name}' 2>/dev/null | ` +
-		`while IFS='|' read -r i s; do [ "$s" = ` + q + ` ] && { printf '%s\n' "$i"; break; }; done); ` +
-		`[ -n "$id" ] && printf '%s\n' "$id" || tmux new-session -d -P -F '#{session_id}' -s ` + q
+	remote := remotePrelude + remoteLookupID(name) +
+		`[ -n "$id" ] && printf '%s\n' "$id" || tmux new-session -d -P -F '#{session_id}' -s ` + quote(name)
 	out, err := runSSH(host, remote)
 	if err != nil {
 		return timed("new-remote", start, err, "host", host, "session", name)

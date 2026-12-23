@@ -746,3 +746,21 @@ func TestRenameLeadingDash(t *testing.T) {
 		farTmux("kill-session", "-t", id)
 	}
 }
+
+// NewRemote's far-side lookup must compare session names byte for byte so an
+// existing name ending in "|" is found rather than re-created as a duplicate.
+func TestNewRemoteTrailingPipe(t *testing.T) {
+	farTmux := farSSH(t)
+	privateServer(t)
+
+	if out, err := farTmux("new-session", "-d", "-s", "trailing|", "cat"); err != nil {
+		t.Fatalf("far new-session: %v: %s", err, out)
+	}
+	newErr := NewRemote("box", "trailing|")
+	if newErr != nil && strings.Contains(newErr.Error(), "duplicate session") {
+		t.Fatalf("NewRemote missed existing trailing| session: %v", newErr)
+	}
+	if v, err := findView("box", "trailing|"); err != nil || v.session == "" {
+		t.Fatalf("expected view for existing trailing| session, got %+v (findErr=%v, newErr=%v)", v, err, newErr)
+	}
+}
