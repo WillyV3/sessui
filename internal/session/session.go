@@ -554,7 +554,7 @@ func Rename(oldName, newName string) error {
 	if err != nil {
 		return logged("rename", err, "session", oldName, "to", newName)
 	}
-	return logged("rename", run("tmux", "rename-session", "-t", target, newName), "session", oldName, "to", newName)
+	return logged("rename", run("tmux", "rename-session", "-t", target, "--", newName), "session", oldName, "to", newName)
 }
 
 // Kill kills a tmux session.

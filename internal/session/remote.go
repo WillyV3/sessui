@@ -540,7 +540,7 @@ func RenameOn(host, oldName, id, newName string) error {
 		// yet); exact(oldName) is the only target available.
 		target = exact(oldName)
 	}
-	err := runOn(host, "rename-session", "-t", target, newName)
+	err := runOn(host, "rename-session", "-t", target, "--", newName)
 	if err != nil || host == "" {
 		return err
 	}

@@ -674,3 +674,75 @@ func TestRemoteActionsTimeOut(t *testing.T) {
 		}
 	}
 }
+
+// farSSH starts an isolated far tmux server and puts a stand-in ssh first on
+// PATH that runs its last argument with sh -c against that server. Call before
+// privateServer so the local server inherits PATH.
+func farSSH(t *testing.T) func(args ...string) (string, error) {
+	t.Helper()
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("no tmux")
+	}
+	farDir, err := os.MkdirTemp("/tmp", "sessui-far")
+	if err != nil {
+		t.Fatal(err)
+	}
+	farTmux := func(args ...string) (string, error) {
+		cmd := exec.Command("tmux", append([]string{"-u"}, args...)...)
+		cmd.Env = append(os.Environ(), "TMUX_TMPDIR="+farDir, "TMUX=", "TMUX_PANE=")
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	t.Cleanup(func() {
+		farTmux("kill-server")
+		os.RemoveAll(farDir)
+	})
+	binDir := t.TempDir()
+	script := "#!/bin/sh\nfor last; do :; done\nexec env -u TMUX -u TMUX_PANE TMUX_TMPDIR=" + quote(farDir) + " sh -c \"$last\"\n"
+	if err := os.WriteFile(filepath.Join(binDir, "ssh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("SESSUI_NESTED", "")
+	return farTmux
+}
+
+// Rename and RenameOn must pass "--" before the new name so names starting
+// with "-" are not parsed as flags by tmux rename-session.
+func TestRenameLeadingDash(t *testing.T) {
+	farTmux := farSSH(t)
+	privateServer(t)
+
+	for _, want := range []string{"-lead", "-t", "--"} {
+		if out, err := exec.Command("tmux", "new-session", "-d", "-s", "src", "cat").CombinedOutput(); err != nil {
+			t.Fatalf("local new-session: %v: %s", err, out)
+		}
+		if err := Rename("src", want); err != nil {
+			t.Errorf("Rename(src, %q): %v", want, err)
+			Kill("src")
+			continue
+		}
+		if !hasSession(want) {
+			t.Errorf("after Rename(src, %q), session %q not found", want, want)
+		}
+		Kill(want)
+	}
+
+	for _, want := range []string{"-lead", "-t", "--"} {
+		out, err := farTmux("new-session", "-d", "-P", "-F", "#{session_id}", "-s", "src", "cat")
+		if err != nil {
+			t.Fatalf("far new-session: %v: %s", err, out)
+		}
+		id := strings.TrimSpace(out)
+		if err := RenameOn("box", "src", id, want); err != nil {
+			t.Errorf("RenameOn(box, src, %q): %v", want, err)
+			farTmux("kill-session", "-t", id)
+			continue
+		}
+		listed, _ := farTmux("list-sessions", "-F", "#{session_name}")
+		if !slices.Contains(strings.Split(strings.TrimSuffix(listed, "\n"), "\n"), want) {
+			t.Errorf("after RenameOn(box, src, %q), far sessions = %q", want, listed)
+		}
+		farTmux("kill-session", "-t", id)
+	}
+}
