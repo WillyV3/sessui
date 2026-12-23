@@ -234,6 +234,9 @@ func splitCaptures(out string, refs []agentPaneRef, n int) (map[string]string, b
 	at := 0
 	for _, ref := range refs {
 		pane := lines[at : at+ref.Height]
+		for len(pane) > 0 && pane[len(pane)-1] == "" {
+			pane = pane[:len(pane)-1]
+		}
 		if len(pane) > n {
 			pane = pane[len(pane)-n:]
 		}

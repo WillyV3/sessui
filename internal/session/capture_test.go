@@ -37,16 +37,22 @@ func TestSplitCaptures(t *testing.T) {
 
 func TestSplitCapturesKeepsBlankLines(t *testing.T) {
 	// A pane whose screen is mostly empty still accounts for its full height;
-	// dropping its blanks would shift every later pane's content.
-	refs := []agentPaneRef{{ID: "%1", Height: 4}, {ID: "%2", Height: 2}}
-	out := "top\n\n\n\n" + "x\ny\n"
+	// dropping its blanks would shift every later pane's content. Trailing
+	// blanks are trimmed before taking the tail so a tall pane whose status
+	// line sits near the top does not get sliced off into blanks.
+	refs := []agentPaneRef{{ID: "%1", Height: 30}, {ID: "%2", Height: 2}}
+	status := "✽ Concocting… (1m 10s · ↓ 2.1k tokens)"
+	out := "header\n\n" + status + strings.Repeat("\n", 28) + "x\ny\n"
 
 	captures, ok := splitCaptures(out, refs, 20)
 	if !ok {
 		t.Fatal("split rejected blank lines")
 	}
-	if got := captures["%1"]; got != "top\n\n\n" {
+	if got := captures["%1"]; got != "header\n\n"+status {
 		t.Errorf("%%1: got %q", got)
+	}
+	if got := Classify(true, false, captures["%1"]); got != StateWorking {
+		t.Errorf("%%1 state: got %v, want %v", got, StateWorking)
 	}
 	if got := captures["%2"]; got != "x\ny" {
 		t.Errorf("%%2: got %q, want %q", got, "x\ny")
