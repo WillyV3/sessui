@@ -646,3 +646,31 @@ func TestUnwatchingAHostClosesItsViews(t *testing.T) {
 		t.Error("a local session was closed")
 	}
 }
+
+// Remote actions must bound how long ssh can hang against a sleeping host.
+func TestRemoteActionsTimeOut(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("SESSUI_NESTED", "")
+
+	prev := hostTimeout
+	hostTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { hostTimeout = prev })
+
+	for name, fn := range map[string]func() error{
+		"NewRemote": func() error { return NewRemote("box", "work") },
+		"runOn":     func() error { return runOn("box", "kill-session", "-t", "$1") },
+	} {
+		start := time.Now()
+		err := fn()
+		if err == nil || !strings.Contains(err.Error(), "no answer in") {
+			t.Errorf("%s: err = %v, want timeout error", name, err)
+		}
+		if d := time.Since(start); d > 2*time.Second {
+			t.Errorf("%s took %v, expected timeout near %v", name, d, hostTimeout)
+		}
+	}
+}

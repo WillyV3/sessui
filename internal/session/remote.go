@@ -11,9 +11,10 @@ import (
 	"time"
 )
 
-// hostTimeout bounds one host's fetch. A sleeping laptop drops the SYN rather
-// than refusing it, so without this the fetch hangs until the kernel gives up.
-const hostTimeout = 6 * time.Second
+// hostTimeout bounds one host's ssh call. A sleeping laptop drops the SYN
+// rather than refusing it, so without this the call hangs until the kernel
+// gives up.
+var hostTimeout = 6 * time.Second
 
 // errNoTmux is a reachable machine with no tmux, which is not an empty one.
 var errNoTmux = errors.New("tmux not found on host")
@@ -440,6 +441,28 @@ func nested() bool { return os.Getenv("SESSUI_NESTED") != "" }
 // quote wraps a value for the shell tmux hands the command to.
 func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
+// runSSH runs remote on host bounded by hostTimeout so a sleeping machine
+// cannot hang an action. WaitDelay bounds waiting on pipes inherited by a
+// grandchild (such as a ControlMaster process).
+func runSSH(host, remote string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), hostTimeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, "ssh", append(sshArgs(host), remote)...)
+	cmd.WaitDelay = time.Second
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		if ctx.Err() != nil {
+			return "", fmt.Errorf("no answer in %v", hostTimeout)
+		}
+		if msg := strings.TrimSpace(string(out)); msg != "" {
+			return "", fmt.Errorf("%w: %s", err, lastLine(msg))
+		}
+		return "", err
+	}
+	return string(out), nil
+}
+
 // NewRemote creates a session on host and attaches to it. The session is
 // created detached first, so it survives if the attach fails or the user
 // backs out: a session that exists is recoverable.
@@ -457,15 +480,12 @@ func NewRemote(host, name string) error {
 		`id=$(tmux -u list-sessions -F '#{session_id}|#{session_name}' 2>/dev/null | ` +
 		`while IFS='|' read -r i s; do [ "$s" = ` + q + ` ] && { printf '%s\n' "$i"; break; }; done); ` +
 		`[ -n "$id" ] && printf '%s\n' "$id" || tmux new-session -d -P -F '#{session_id}' -s ` + q
-	out, err := exec.Command("ssh", append(sshArgs(host), remote)...).CombinedOutput()
+	out, err := runSSH(host, remote)
 	if err != nil {
-		if msg := strings.TrimSpace(string(out)); msg != "" {
-			err = fmt.Errorf("%w: %s", err, lastLine(msg))
-		}
 		return timed("new-remote", start, err, "host", host, "session", name)
 	}
 	timed("new-remote", start, nil, "host", host, "session", name)
-	id := lastLine(strings.TrimSpace(string(out)))
+	id := lastLine(strings.TrimSpace(out))
 	if !strings.HasPrefix(id, "$") {
 		id = ""
 	}
@@ -484,7 +504,7 @@ func runOn(host string, args ...string) error {
 	for i, a := range args {
 		quoted[i] = quote(a)
 	}
-	err := run("ssh", append(sshArgs(host), remotePrelude+"tmux "+strings.Join(quoted, " "))...)
+	_, err := runSSH(host, remotePrelude+"tmux "+strings.Join(quoted, " "))
 	return timed(args[0], start, err, "host", host, "args", args[1:])
 }
 
