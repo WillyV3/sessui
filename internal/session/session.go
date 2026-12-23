@@ -223,9 +223,9 @@ func readTmux(speculate []agentPaneRef) (tmuxReading, error) {
 	}
 
 	current, tags, _ := strings.Cut(current, "\n")
-	host, far, _ := strings.Cut(strings.TrimSpace(tags), "|")
+	host, far, _ := strings.Cut(strings.TrimSuffix(tags, "\n"), "|")
 	here.Store(&view{host: host, session: tagText(far)})
-	reading := tmuxReading{current: strings.TrimSpace(current), sessOut: sessOut, paneOut: rest}
+	reading := tmuxReading{current: strings.TrimSuffix(current, "\n"), sessOut: sessOut, paneOut: rest}
 	if len(speculate) > 0 {
 		// The marker is printed before the first capture runs, so the panes end
 		// where it appears whether or not the captures that follow survived.

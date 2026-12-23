@@ -855,3 +855,63 @@ func TestStaleIDAndMissingIDResolveByExactName(t *testing.T) {
 		t.Fatalf("local RenameOn with stale %s renamed probe", probeID)
 	}
 }
+
+// readTmux must trim only the trailing newline from the current session name
+// and view tags so trailing spaces in session names like "dup " are preserved.
+func TestReadTmuxPreservesTrailingSpace(t *testing.T) {
+	privateServer(t)
+	t.Cleanup(func() { here.Store(nil) })
+
+	for _, name := range []string{"dup", "dup "} {
+		if out, err := exec.Command("tmux", "new-session", "-d", "-s", name, "cat").CombinedOutput(); err != nil {
+			t.Fatalf("new-session %q: %v: %s", name, err, out)
+		}
+	}
+	dupSpaceID, ok := lookupSessionID("dup ")
+	if !ok {
+		t.Fatal(`session "dup " missing`)
+	}
+	if out, err := exec.Command("tmux", "set-option", "-p", "-t", dupSpaceID+":", tagHost, "mac").CombinedOutput(); err != nil {
+		t.Fatalf("set tagHost: %v: %s", err, out)
+	}
+	if out, err := exec.Command("tmux", "set-option", "-p", "-t", dupSpaceID+":", tagSession, "dup ").CombinedOutput(); err != nil {
+		t.Fatalf("set tagSession: %v: %s", err, out)
+	}
+
+	outerDir, err := os.MkdirTemp("/tmp", "sessui-outer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(outerDir) })
+	innerTmp := os.Getenv("TMUX_TMPDIR")
+	outer := exec.Command("tmux", "new-session", "-d", "-s", "c", "env", "-u", "TMUX", "-u", "TMUX_PANE", "TMUX_TMPDIR="+innerTmp, "tmux", "attach-session", "-t", dupSpaceID)
+	outer.Env = append(os.Environ(), "TMUX_TMPDIR="+outerDir, "TMUX=")
+	if out, err := outer.CombinedOutput(); err != nil {
+		t.Fatalf("outer attach: %v: %s", err, out)
+	}
+	t.Cleanup(func() {
+		kill := exec.Command("tmux", "kill-server")
+		kill.Env = append(os.Environ(), "TMUX_TMPDIR="+outerDir, "TMUX=")
+		kill.Run()
+	})
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		out, _ := exec.Command("tmux", "list-clients", "-F", "#{client_session}").Output()
+		if strings.TrimSuffix(string(out), "\n") == "dup " {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("attached client never appeared: %q", string(out))
+		}
+	}
+
+	reading, err := readTmux(nil)
+	if err != nil {
+		t.Fatalf("readTmux: %v", err)
+	}
+	if reading.current != "dup " {
+		t.Errorf("reading.current = %q, want %q", reading.current, "dup ")
+	}
+	if p := here.Load(); p == nil || *p != (view{host: "mac", session: "dup "}) {
+		t.Errorf("here = %+v, want {host:mac session:\"dup \"}", p)
+	}
+}
