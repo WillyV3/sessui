@@ -502,12 +502,12 @@ func sortSessions(sessions []session.Session) {
 	})
 }
 
-// applyReload re-selects by name: sorting reorders the list on every reload,
-// so a raw index would point at the wrong row.
+// applyReload re-selects by name and host: sorting reorders the list on every
+// reload, so a raw index would point at the wrong row.
 func (m *Model) applyReload(sessions []session.Session) tea.Cmd {
-	prevName := ""
+	prevName, prevHost := "", ""
 	if it, ok := m.list.SelectedItem().(sessionItem); ok {
-		prevName = it.Name
+		prevName, prevHost = it.Name, it.Host
 	}
 
 	sortSessions(sessions)
@@ -517,7 +517,9 @@ func (m *Model) applyReload(sessions []session.Session) tea.Cmd {
 	cmd := m.list.SetItems(toItems(sessions))
 
 	if prevName != "" && m.list.FilterState() == list.Unfiltered {
-		if i := slices.IndexFunc(sessions, func(s session.Session) bool { return s.Name == prevName }); i >= 0 {
+		if i := slices.IndexFunc(sessions, func(s session.Session) bool {
+			return s.Name == prevName && s.Host == prevHost
+		}); i >= 0 {
 			m.list.Select(i)
 		}
 	}

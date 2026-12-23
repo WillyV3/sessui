@@ -558,6 +558,26 @@ func TestArrowsMoveTheSelection(t *testing.T) {
 	}
 }
 
+func TestReloadRestoresCursorByNameAndHost(t *testing.T) {
+	m, _ := send(New(), tea.WindowSizeMsg{Width: 112, Height: 26})
+	m, _ = send(m, reloadMsg{sessions: []session.Session{
+		{Name: "main", Host: "", Activity: time.Unix(2000, 0)},
+		{Name: "main", Host: "mac", Activity: time.Unix(1000, 0)},
+	}})
+	m, _ = send(m, keyOf(tea.KeyDown))
+	if s, ok := m.selected(); !ok || s.Name != "main" || s.Host != "mac" {
+		t.Fatalf("selected before reload: %+v, ok=%v", s, ok)
+	}
+	m, _ = send(m, reloadMsg{sessions: []session.Session{
+		{Name: "main", Host: "", Activity: time.Unix(3000, 0)},
+		{Name: "other", Host: "", Activity: time.Unix(2000, 0)},
+		{Name: "main", Host: "mac", Activity: time.Unix(1000, 0)},
+	}})
+	if s, ok := m.selected(); !ok || s.Name != "main" || s.Host != "mac" {
+		t.Errorf("selected after reload: %+v (want main on mac)", s)
+	}
+}
+
 func isQuit(cmd tea.Cmd) bool {
 	if cmd == nil {
 		return false
