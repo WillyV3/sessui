@@ -1053,3 +1053,53 @@ func TestNewRemoteViewAttachesToTheSessionItMade(t *testing.T) {
 		t.Errorf(`the view is not tagged with the stored name a\\b: %+v %v`, v, err)
 	}
 }
+
+// new-session -s and rename-session expand formats in a name: "#{session_id}"
+// came out "$1" and "fix#S" "fix". Each name round-trips through create and
+// rename, here and over there. "a\;" cannot: tmux stores every "\" as "\\",
+// so the best it gets is "a\\;", which at least is not the different name "a;".
+func TestNamesWithHashRoundTrip(t *testing.T) {
+	farTmux := farSSH(t)
+	privateServer(t)
+	names := func(list string) []string { return strings.Split(strings.TrimSuffix(list, "\n"), "\n") }
+	localNames := func() []string {
+		out, _ := exec.Command("tmux", "-u", "list-sessions", "-F", "#{session_name}").Output()
+		return names(string(out))
+	}
+	farNames := func() []string {
+		out, _ := farTmux("list-sessions", "-F", "#{session_name}")
+		return names(out)
+	}
+	for _, tc := range []struct{ typed, stored string }{
+		{"#{session_id}", "#{session_id}"},
+		{"fix#S", "fix#S"},
+		{"h#", "h#"},
+		{"##", "##"},
+		{"x#;", "x#;"},
+		{`a\;`, `a\\;`},
+	} {
+		renamed := "r" + tc.typed
+		renamedStored := "r" + tc.stored
+		if err := New(tc.typed); err != nil && !strings.Contains(err.Error(), "no current client") {
+			t.Errorf("New(%q): %v", tc.typed, err)
+		}
+		if got := localNames(); !slices.Contains(got, tc.stored) {
+			t.Errorf("New(%q): local sessions %q, want %q", tc.typed, got, tc.stored)
+			continue
+		}
+		if err := RenameOn("", tc.stored, renamed); err != nil || !slices.Contains(localNames(), renamedStored) {
+			t.Errorf("RenameOn(local, %q, %q): %v, sessions %q", tc.stored, renamed, err, localNames())
+		}
+
+		if err := NewRemote("box", tc.typed); err != nil && !strings.Contains(err.Error(), "no current client") {
+			t.Errorf("NewRemote(%q): %v", tc.typed, err)
+		}
+		if got := farNames(); !slices.Contains(got, tc.stored) {
+			t.Errorf("NewRemote(%q): far sessions %q, want %q", tc.typed, got, tc.stored)
+			continue
+		}
+		if err := RenameOn("box", tc.stored, renamed); err != nil || !slices.Contains(farNames(), renamedStored) {
+			t.Errorf("RenameOn(box, %q, %q): %v, far sessions %q", tc.stored, renamed, err, farNames())
+		}
+	}
+}

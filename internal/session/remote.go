@@ -316,7 +316,7 @@ func openView(host, name, id string) (viewAt, error) {
 			// tmux-resurrect restored for one. It is not ours to move.
 			s = fmt.Sprintf("%s-%d", label, n)
 		}
-		args := append([]string{"new-session", "-d", "-P", "-F", "#{session_id}|#{pane_id}", "-s", tmuxArg(s)}, viewCommand(host, name, id)...)
+		args := append([]string{"new-session", "-d", "-P", "-F", "#{session_id}|#{pane_id}", "-s", tmuxName(s)}, viewCommand(host, name, id)...)
 		out, err := exec.Command("tmux", args...).CombinedOutput()
 		text := strings.TrimSpace(string(out))
 		if err != nil {
@@ -499,7 +499,7 @@ func NewRemote(host, name string) error {
 	// reason to refuse to take the user to it. Match exact name via
 	// list-sessions instead of has-session -t, which parses ".", ":" and "$".
 	remote := remotePrelude + remoteLookupID(name) +
-		`[ -n "$id" ] && printf '%s|%s\n' "$id" ` + quote(name) + ` || tmux new-session -d -P -F '#{session_id}|#{session_name}' -s ` + quote(tmuxArg(name))
+		`[ -n "$id" ] && printf '%s|%s\n' "$id" ` + quote(name) + ` || tmux new-session -d -P -F '#{session_id}|#{session_name}' -s ` + quote(tmuxName(name))
 	out, err := runSSH(host, remote)
 	if err == nil && strings.Contains(out, noTmuxMarker) {
 		err = errNoTmux
@@ -575,9 +575,9 @@ func RenameOn(host, oldName, newName string) error {
 		if err != nil {
 			return logged("rename-session", err, "session", oldName, "to", newName)
 		}
-		return runOn("", "rename-session", "-t", target, "--", tmuxArg(newName))
+		return runOn("", "rename-session", "-t", target, "--", tmuxName(newName))
 	}
-	if err := runOnTarget(host, oldName, "rename-session", "--", tmuxArg(newName)); err != nil {
+	if err := runOnTarget(host, oldName, "rename-session", "--", tmuxName(newName)); err != nil {
 		return err
 	}
 	if v, _ := findView(host, oldName); v.pane != "" {

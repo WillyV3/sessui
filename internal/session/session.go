@@ -493,13 +493,18 @@ func runTmux(args ...string) (string, error) {
 func exact(name string) string { return "=" + name }
 
 // tmuxArg escapes a trailing ";" as "\;" so tmux's argv parser does not treat
-// it as a command separator (a lone ";" fails and "foo;" drops the ";").
+// it as a command separator (a lone ";" fails and "foo;" drops the ";"). A
+// name already ending in "\;" is escaped too, or tmux would read it as "a;".
 func tmuxArg(s string) string {
-	if strings.HasSuffix(s, ";") && !strings.HasSuffix(s, `\;`) {
+	if strings.HasSuffix(s, ";") {
 		return s[:len(s)-1] + `\;`
 	}
 	return s
 }
+
+// tmuxName is tmuxArg for a session name: new-session -s and rename-session
+// expand formats in it, so "#{session_id}" became "$1" and "fix#S" "fix".
+func tmuxName(s string) string { return tmuxArg(strings.ReplaceAll(s, "#", "##")) }
 
 // lookupSessionID returns tmux's "$N" id for the local session with exact
 // name, or "" when none matches. Listing avoids tmux's target parser.
@@ -545,7 +550,7 @@ func Switch(name string) error {
 // the id creation printed: tmux may store the name rewritten, so looking it up
 // again by name could miss the session just made.
 func New(name string) error {
-	out, err := exec.Command("tmux", "new-session", "-d", "-P", "-F", "#{session_id}", "-s", tmuxArg(name)).CombinedOutput()
+	out, err := exec.Command("tmux", "new-session", "-d", "-P", "-F", "#{session_id}", "-s", tmuxName(name)).CombinedOutput()
 	if err != nil {
 		if msg := strings.TrimSpace(string(out)); msg != "" {
 			err = fmt.Errorf("%w: %s", err, lastLine(msg))
@@ -562,7 +567,7 @@ func Rename(oldName, newName string) error {
 	if err != nil {
 		return logged("rename", err, "session", oldName, "to", newName)
 	}
-	return logged("rename", run("tmux", "rename-session", "-t", target, "--", tmuxArg(newName)), "session", oldName, "to", newName)
+	return logged("rename", run("tmux", "rename-session", "-t", target, "--", tmuxName(newName)), "session", oldName, "to", newName)
 }
 
 // Kill kills a tmux session.
