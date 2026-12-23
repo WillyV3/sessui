@@ -338,7 +338,11 @@ func openView(host, name, id string) (viewAt, error) {
 
 // AttachRemote switches to a remote session through its view here, opening
 // one first when there is none. Idempotent: a second enter reuses the view.
-func AttachRemote(host, name, id string) error {
+func AttachRemote(host, name string) error { return attachRemote(host, name, "") }
+
+// attachRemote is AttachRemote with the far id new-session just printed, or
+// "" to resolve name over there when the view's ssh starts.
+func attachRemote(host, name, id string) error {
 	if nested() {
 		return logged("attach-remote", refuseNested(), "host", host, "session", name)
 	}
@@ -377,10 +381,16 @@ func AttachRemote(host, name, id string) error {
 // depends on the version: 3.4 does not pick the last. Only when a client is
 // attached here: with none, switch-client would move whichever client it
 // found.
-func viewCommand(host, name, _ string) []string {
+//
+// id is the far session's id when new-session has just printed it, so it is
+// fresh; "" resolves name by exact match over there when ssh starts.
+func viewCommand(host, name, id string) []string {
 	far := remotePrelude + remoteLookupID(name) +
 		`[ -n "$id" ] || { printf "can't find session: %s\n" ` + quote(name) + ` >&2; exit 1; }; ` +
 		`tmux -u attach -t "$id"`
+	if id != "" {
+		far = remotePrelude + "tmux -u attach -t " + quote(id)
+	}
 	back := `"$@"; tmux if-shell -t "$TMUX_PANE" -F '#{session_attached}' 'switch-client -l'`
 	return append(append([]string{"sh", "-c", back, "sessui", "ssh"}, sshArgs(host)...), "-t", far)
 }
@@ -475,6 +485,10 @@ func remoteLookupID(name string) string {
 // NewRemote creates a session on host and attaches to it. The session is
 // created detached first, so it survives if the attach fails or the user
 // backs out: a session that exists is recoverable.
+//
+// The view attaches to the id creation printed and is tagged with the name
+// tmux stored: tmux may rewrite a name on creation, and the typed one would
+// then find nothing.
 func NewRemote(host, name string) error {
 	if nested() {
 		// before the ssh: do not leave a session behind that we then refuse to open
@@ -485,17 +499,21 @@ func NewRemote(host, name string) error {
 	// reason to refuse to take the user to it. Match exact name via
 	// list-sessions instead of has-session -t, which parses ".", ":" and "$".
 	remote := remotePrelude + remoteLookupID(name) +
-		`[ -n "$id" ] && printf '%s\n' "$id" || tmux new-session -d -P -F '#{session_id}' -s ` + quote(tmuxArg(name))
+		`[ -n "$id" ] && printf '%s|%s\n' "$id" ` + quote(name) + ` || tmux new-session -d -P -F '#{session_id}|#{session_name}' -s ` + quote(tmuxArg(name))
 	out, err := runSSH(host, remote)
+	if err == nil && strings.Contains(out, noTmuxMarker) {
+		err = errNoTmux
+	}
+	line := lastLine(strings.TrimSuffix(out, "\n"))
+	id, stored, ok := strings.Cut(line, "|")
+	if err == nil && (!ok || !strings.HasPrefix(id, "$")) {
+		err = fmt.Errorf("new-session printed no session id: %q", line)
+	}
 	if err != nil {
 		return timed("new-remote", start, err, "host", host, "session", name)
 	}
-	timed("new-remote", start, nil, "host", host, "session", name)
-	id := lastLine(strings.TrimSpace(out))
-	if !strings.HasPrefix(id, "$") {
-		id = ""
-	}
-	return AttachRemote(host, name, id)
+	timed("new-remote", start, nil, "host", host, "session", name, "stored", stored, "id", id)
+	return attachRemote(host, stored, id)
 }
 
 // runOn executes a tmux command on host, or locally when host is "". Every
@@ -538,9 +556,9 @@ func runOnTarget(host, name, subcmd string, extra ...string) error {
 // KillOn kills a session on host ("" = local). A killed remote session's
 // view here needs no cleanup: its ssh exits, the pane closes, and tmux drops
 // the session with its last window.
-func KillOn(host, name, id string) error {
+func KillOn(host, name string) error {
 	if host == "" {
-		target, err := resolveLocalTarget(name, id)
+		target, err := resolveLocalTarget(name)
 		if err != nil {
 			return logged("kill-session", err, "session", name)
 		}
@@ -551,9 +569,9 @@ func KillOn(host, name, id string) error {
 
 // RenameOn renames a session on host ("" = local). A view open on a far one
 // stays attached to it through the rename, so its tag is told the new name.
-func RenameOn(host, oldName, id, newName string) error {
+func RenameOn(host, oldName, newName string) error {
 	if host == "" {
-		target, err := resolveLocalTarget(oldName, id)
+		target, err := resolveLocalTarget(oldName)
 		if err != nil {
 			return logged("rename-session", err, "session", oldName, "to", newName)
 		}

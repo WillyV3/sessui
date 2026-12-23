@@ -269,9 +269,9 @@ func TestLocalTmuxStepsAsideInAView(t *testing.T) {
 	}
 	// No client is attached in a test, so each switch itself fails; what it
 	// does to the session on the way is what is under test.
-	AttachRemote("mac", "new", "")
-	Switch(lookalike, "")
-	Switch("probe", "")
+	AttachRemote("mac", "new")
+	Switch(lookalike)
+	Switch("probe")
 
 	// tmux returns before the pane's command has started.
 	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(20 * time.Millisecond) {
@@ -302,7 +302,7 @@ func TestLocalTmuxStepsAsideInAView(t *testing.T) {
 	}
 	// A second enter goes back to the same view.
 	before := sessionCount(t)
-	AttachRemote("mac", "new", "")
+	AttachRemote("mac", "new")
 	if got := sessionCount(t); got != before {
 		t.Errorf("opening it again made another session: %d, was %d", got, before)
 	}
@@ -314,7 +314,7 @@ func TestNestedViewOpensNoRemote(t *testing.T) {
 	sshRan := fakeSSH(t)
 	privateServer(t)
 	t.Setenv("SESSUI_NESTED", "1")
-	err := AttachRemote("mac", "work", "")
+	err := AttachRemote("mac", "work")
 	if !errors.Is(err, errNested) {
 		t.Errorf("AttachRemote from a nested view: %v", err)
 	}
@@ -333,9 +333,9 @@ func TestNestedViewOpensNoRemote(t *testing.T) {
 	}
 	// A view that is already open over here leads back out just the same.
 	t.Setenv("SESSUI_NESTED", "")
-	AttachRemote("home", "base", "")
+	AttachRemote("home", "base")
 	t.Setenv("SESSUI_NESTED", "1")
-	if err := AttachRemote("home", "base", ""); !errors.Is(err, errNested) {
+	if err := AttachRemote("home", "base"); !errors.Is(err, errNested) {
 		t.Errorf("an open view entered from a nested one: %v", err)
 	}
 }
@@ -364,7 +364,7 @@ func TestLogRecordsActionsAndRotates(t *testing.T) {
 	}
 
 	Kill("no-such-session")
-	AttachRemote("box", "api", "")
+	AttachRemote("box", "api")
 
 	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
 		t.Errorf("the log is %v, want 0600: it holds session and host names", fi.Mode().Perm())
@@ -407,7 +407,7 @@ func TestAViewIsItsTagsNotItsName(t *testing.T) {
 		t.Fatalf("a shell named %s was taken for the view: %+v", husk, v)
 	}
 
-	AttachRemote("mac", "work", "") // no client in a test: the switch fails, the view is made
+	AttachRemote("mac", "work") // no client in a test: the switch fails, the view is made
 	v, err := findView("mac", "work")
 	if err != nil || v.session == "" {
 		t.Fatalf("no view was opened beside the shell: %+v %v", v, err)
@@ -445,13 +445,13 @@ func TestAViewIsItsTagsNotItsName(t *testing.T) {
 	// back to, and no second one is made.
 	exec.Command("tmux", "new-window", "-t", v.session, "cat").Run()
 	before := sessionCount(t)
-	AttachRemote("mac", "work", "")
+	AttachRemote("mac", "work")
 	if again, _ := findView("mac", "work"); again.session != v.session || again.front || sessionCount(t) != before {
 		t.Errorf("with a local window in front: view %+v (was %+v), %d sessions (was %d)", again, v, sessionCount(t), before)
 	}
 
 	// Renamed over there, the view follows the session, and its tag says so.
-	if err := RenameOn("mac", "work", "$9", "job"); err != nil {
+	if err := RenameOn("mac", "work", "job"); err != nil {
 		t.Fatalf("RenameOn: %v", err)
 	}
 	if moved, _ := findView("mac", "job"); moved.session != v.session {
@@ -509,7 +509,7 @@ func TestAFarSessionIsOneRowOpenOrNot(t *testing.T) {
 // without it every non-ASCII character in the view is drawn as "_". The
 // command is separate arguments, so no shell on this machine parses it.
 func TestViewCommand(t *testing.T) {
-	argv := viewCommand("mac", "work", "$7")
+	argv := viewCommand("mac", "work", "")
 	if len(argv) < 6 || argv[0] != "sh" || argv[1] != "-c" || argv[4] != "ssh" {
 		t.Fatalf("view command: %q", argv)
 	}
@@ -610,7 +610,7 @@ func TestAViewOpenedFromInsideTmuxIsTagged(t *testing.T) {
 	t.Setenv("TMUX", env)
 	t.Setenv("TMUX_PANE", pane)
 
-	AttachRemote("mac", "work", "")
+	AttachRemote("mac", "work")
 	v, err := findView("mac", "work")
 	if err != nil || v.session == "" {
 		t.Fatalf("the view was not found by its tags: %+v %v", v, err)
@@ -619,7 +619,7 @@ func TestAViewOpenedFromInsideTmuxIsTagged(t *testing.T) {
 		t.Errorf("the calling pane was tagged as a view of %q", strings.TrimSpace(string(got)))
 	}
 	before := sessionCount(t)
-	AttachRemote("mac", "work", "")
+	AttachRemote("mac", "work")
 	if got := sessionCount(t); got != before {
 		t.Errorf("a second visit made another session: %d, was %d", got, before)
 	}
@@ -629,9 +629,9 @@ func TestAViewOpenedFromInsideTmuxIsTagged(t *testing.T) {
 func TestUnwatchingAHostClosesItsViews(t *testing.T) {
 	fakeSSH(t)
 	privateServer(t)
-	AttachRemote("mac", "a", "")
-	AttachRemote("mac", "b", "")
-	AttachRemote("box", "c", "")
+	AttachRemote("mac", "a")
+	AttachRemote("mac", "b")
+	AttachRemote("box", "c")
 	if err := CloseViews("mac"); err != nil {
 		t.Fatal(err)
 	}
@@ -735,7 +735,7 @@ func TestRenameLeadingDash(t *testing.T) {
 			t.Fatalf("far new-session: %v: %s", err, out)
 		}
 		id := strings.TrimSpace(out)
-		if err := RenameOn("box", "src", id, want); err != nil {
+		if err := RenameOn("box", "src", want); err != nil {
 			t.Errorf("RenameOn(box, src, %q): %v", want, err)
 			farTmux("kill-session", "-t", id)
 			continue
@@ -766,26 +766,30 @@ func TestNewRemoteTrailingPipe(t *testing.T) {
 	}
 }
 
-// A stale "$0" id after a server restart must never hit the different session
-// that reused "$0", and a missing id must resolve by exact name instead of
-// falling back to "=name".
+// A far row listed before its server restarted carries an id ("$0") that the
+// restarted server gave to a different session. Kill, rename and the view
+// resolve the row's name again at action time, so they fail on the missing
+// name instead of hitting that session; names holding "." and ":" resolve by
+// exact match rather than through tmux's target parser.
 func TestStaleIDAndMissingIDResolveByExactName(t *testing.T) {
 	farTmux := farSSH(t)
 	privateServer(t)
 
-	// Start far server with "old" at $0, then restart so "other" reuses $0.
-	out, err := farTmux("new-session", "-d", "-P", "-F", "#{session_id}", "-s", "old", "cat")
-	if err != nil {
+	if out, err := farTmux("new-session", "-d", "-s", "old", "cat"); err != nil {
 		t.Fatalf("far new-session old: %v: %s", err, out)
 	}
-	staleID := strings.TrimSpace(out)
+	listed := fetchHost(context.Background(), "box")
+	if listed.Err != nil || len(listed.Sessions) != 1 || listed.Sessions[0].Name != "old" {
+		t.Fatalf("far listing before restart: %+v", listed)
+	}
+	row := listed.Sessions[0]
 	farTmux("kill-server")
-	out, err = farTmux("new-session", "-d", "-P", "-F", "#{session_id}", "-s", "other", "cat")
+	out, err := farTmux("new-session", "-d", "-P", "-F", "#{session_id}", "-s", "other", "cat")
 	if err != nil {
 		t.Fatalf("far new-session other: %v: %s", err, out)
 	}
-	if reused := strings.TrimSpace(out); reused != staleID {
-		t.Fatalf("expected restarted server to reuse %s, got %s", staleID, reused)
+	if reused := strings.TrimSpace(out); reused != row.ID {
+		t.Fatalf("expected restarted server to reuse the row's %s, got %s", row.ID, reused)
 	}
 
 	farHas := func(name string) bool {
@@ -796,63 +800,39 @@ func TestStaleIDAndMissingIDResolveByExactName(t *testing.T) {
 		return slices.Contains(strings.Split(strings.TrimSuffix(listed, "\n"), "\n"), name)
 	}
 
-	if err := KillOn("box", "old", staleID); err == nil {
-		t.Errorf("KillOn with stale %s succeeded", staleID)
+	if err := KillOn(row.Host, row.Name); err == nil {
+		t.Errorf("KillOn on the stale row (id %s) succeeded", row.ID)
 	}
 	if !farHas("other") {
-		t.Fatalf("KillOn with stale %s killed %q on the restarted far server", staleID, "other")
+		t.Fatalf("KillOn on the stale row killed %q, which reused %s", "other", row.ID)
 	}
-
-	if err := RenameOn("box", "old", staleID, "stolen"); err == nil {
-		t.Errorf("RenameOn with stale %s succeeded", staleID)
+	if err := RenameOn(row.Host, row.Name, "stolen"); err == nil {
+		t.Errorf("RenameOn on the stale row (id %s) succeeded", row.ID)
 	}
 	if !farHas("other") || farHas("stolen") {
-		t.Fatalf("RenameOn with stale %s renamed %q on the restarted far server", staleID, "other")
+		t.Fatalf("RenameOn on the stale row renamed %q, which reused %s", "other", row.ID)
+	}
+	argv := viewCommand(row.Host, row.Name, "")
+	if out, err := runSSH(row.Host, argv[len(argv)-1]); err == nil || !strings.Contains(err.Error(), "can't find session") {
+		t.Errorf("view of the stale row: out=%q err=%v, want can't find session", out, err)
 	}
 
-	// viewCommand's far snippet must also fail for the missing "old" name
-	// rather than attaching to the reused staleID.
-	argv := viewCommand("box", "old", staleID)
-	if out, err := runSSH("box", argv[len(argv)-1]); err == nil || !strings.Contains(err.Error(), "can't find session") {
-		t.Errorf("viewCommand far snippet with stale %s: out=%q err=%v, want can't find session", staleID, out, err)
-	}
-
-	// Missing id on remote names containing "." and ":" must resolve by exact
-	// name, not fall back to "=name".
 	for _, name := range []string{"app", "app.0", "api:dev"} {
 		if out, err := farTmux("new-session", "-d", "-s", name, "cat"); err != nil {
 			t.Fatalf("far new-session %s: %v: %s", name, err, out)
 		}
 	}
-	if err := KillOn("box", "app.0", ""); err != nil {
-		t.Errorf("KillOn(box, app.0, \"\"): %v", err)
+	if err := KillOn("box", "app.0"); err != nil {
+		t.Errorf("KillOn(box, app.0): %v", err)
 	}
 	if !farHas("app") || farHas("app.0") {
 		t.Errorf("after KillOn(box, app.0): app=%v app.0=%v", farHas("app"), farHas("app.0"))
 	}
-	if err := RenameOn("box", "api:dev", "", "api-dev"); err != nil {
-		t.Errorf("RenameOn(box, api:dev, \"\"): %v", err)
+	if err := RenameOn("box", "api:dev", "api-dev"); err != nil {
+		t.Errorf("RenameOn(box, api:dev): %v", err)
 	}
 	if !farHas("api-dev") || farHas("api:dev") {
 		t.Errorf("after RenameOn(box, api:dev): api-dev=%v api:dev=%v", farHas("api-dev"), farHas("api:dev"))
-	}
-
-	// Local KillOn and RenameOn must also refuse a stale id.
-	probeID, ok := lookupSessionID("probe")
-	if !ok {
-		t.Fatal("probe session missing")
-	}
-	if err := KillOn("", "old", probeID); err == nil {
-		t.Errorf("local KillOn with stale %s succeeded", probeID)
-	}
-	if !hasSession("probe") {
-		t.Fatalf("local KillOn with stale %s killed probe", probeID)
-	}
-	if err := RenameOn("", "old", probeID, "stolen"); err == nil {
-		t.Errorf("local RenameOn with stale %s succeeded", probeID)
-	}
-	if !hasSession("probe") || hasSession("stolen") {
-		t.Fatalf("local RenameOn with stale %s renamed probe", probeID)
 	}
 }
 
@@ -964,8 +944,8 @@ func TestSemicolonSessionName(t *testing.T) {
 	}
 
 	// Remote RenameOn to "end;" and back to ";" updates both far session and view tag.
-	if err := RenameOn("box", ";", "", "end;"); err != nil {
-		t.Fatalf(`RenameOn("box", ";", "", "end;"): %v`, err)
+	if err := RenameOn("box", ";", "end;"); err != nil {
+		t.Fatalf(`RenameOn("box", ";", "end;"): %v`, err)
 	}
 	if !farHas("end;") || farHas(";") {
 		t.Fatalf(`after RenameOn to "end;": end;=%v ;=%v`, farHas("end;"), farHas(";"))
@@ -973,8 +953,8 @@ func TestSemicolonSessionName(t *testing.T) {
 	if v, _ := findView("box", "end;"); v.session == "" {
 		t.Fatalf(`view tag was not updated to "end;"`)
 	}
-	if err := RenameOn("box", "end;", "", ";"); err != nil {
-		t.Fatalf(`RenameOn("box", "end;", "", ";"): %v`, err)
+	if err := RenameOn("box", "end;", ";"); err != nil {
+		t.Fatalf(`RenameOn("box", "end;", ";"): %v`, err)
 	}
 	if !farHas(";") {
 		t.Fatalf(`after RenameOn back to ";": ;=%v`, farHas(";"))
@@ -995,7 +975,7 @@ func TestViewOfABackslashNameIsTaggedOnce(t *testing.T) {
 	}
 	stored := `a\\b` // the name the far list offers as the row
 	for i := range 2 {
-		if err := AttachRemote("box", stored, ""); err != nil && !strings.Contains(err.Error(), "no current client") {
+		if err := AttachRemote("box", stored); err != nil && !strings.Contains(err.Error(), "no current client") {
 			t.Errorf("enter %d: %v", i+1, err)
 		}
 	}
@@ -1005,5 +985,71 @@ func TestViewOfABackslashNameIsTaggedOnce(t *testing.T) {
 	if got := sessionCount(t); got != 2 {
 		out, _ := exec.Command("tmux", "list-sessions", "-F", "#{session_name}").Output()
 		t.Errorf("want probe and one view, got %d sessions: %q", got, out)
+	}
+}
+
+// attachClient attaches a real client to target on the private server, from a
+// second isolated server, so switch-client has a client to move.
+func attachClient(t *testing.T, target string) {
+	t.Helper()
+	outerDir, err := os.MkdirTemp("/tmp", "sessui-outer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(outerDir) })
+	outer := exec.Command("tmux", "new-session", "-d", "-s", "c", "env", "-u", "TMUX", "-u", "TMUX_PANE", "TMUX_TMPDIR="+os.Getenv("TMUX_TMPDIR"), "tmux", "attach-session", "-t", target)
+	outer.Env = append(os.Environ(), "TMUX_TMPDIR="+outerDir, "TMUX=")
+	if out, err := outer.CombinedOutput(); err != nil {
+		t.Fatalf("outer attach: %v: %s", err, out)
+	}
+	t.Cleanup(func() {
+		kill := exec.Command("tmux", "kill-server")
+		kill.Env = append(os.Environ(), "TMUX_TMPDIR="+outerDir, "TMUX=")
+		kill.Run()
+	})
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if out, _ := exec.Command("tmux", "list-clients").Output(); len(out) > 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("attached client never appeared")
+		}
+	}
+}
+
+// tmux stores a "\" in a name as "\\", so the session New just made is not
+// found again by the name typed. New switches to the id creation printed.
+func TestNewSwitchesToTheSessionItMade(t *testing.T) {
+	privateServer(t)
+	attachClient(t, "probe")
+	if err := New(`a\b`); err != nil {
+		t.Fatalf(`New(a\b): %v`, err)
+	}
+	out, _ := exec.Command("tmux", "list-clients", "-F", "#{client_session}").Output()
+	if got := strings.TrimSpace(string(out)); got != `a\\b` {
+		t.Errorf(`client is on %q after New(a\b), want the stored a\\b`, got)
+	}
+}
+
+// The same rewrite over there: NewRemote's view attaches to the id creation
+// printed and is tagged with the name tmux stored, so the view stays open on
+// the new session instead of closing on "can't find session".
+func TestNewRemoteViewAttachesToTheSessionItMade(t *testing.T) {
+	farTmux := farSSH(t)
+	privateServer(t)
+	if err := NewRemote("box", `a\b`); err != nil && !strings.Contains(err.Error(), "no current client") {
+		t.Fatalf(`NewRemote(box, a\b): %v`, err)
+	}
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		out, _ := farTmux("list-clients", "-F", "#{client_session}")
+		if strings.TrimSpace(out) == `a\\b` {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf(`no view attached to the far a\\b: clients %q`, out)
+		}
+	}
+	if v, err := findView("box", `a\\b`); err != nil || v.session == "" {
+		t.Errorf(`the view is not tagged with the stored name a\\b: %+v %v`, v, err)
 	}
 }

@@ -22,7 +22,7 @@ import (
 // Session is one tmux session with its working directory, the non-shell
 // commands running in it, and its cp3 peer binding when the cwd has one.
 type Session struct {
-	ID       string // tmux session id ("$3"), used to target commands unambiguously
+	ID       string // tmux session id ("$3") as listed; actions resolve the name again, since a restarted server reuses ids
 	Name     string
 	Created  time.Time
 	Activity time.Time
@@ -516,9 +516,9 @@ func lookupSessionID(name string) (string, bool) {
 	return "", false
 }
 
-// resolveLocalTarget looks up the local session's "$N" id by exact name,
-// ignoring any cached id that may have gone stale after a server restart.
-func resolveLocalTarget(name, _ string) (string, error) {
+// resolveLocalTarget looks up the local session's "$N" id by exact name at
+// action time, so an id cached before a server restart cannot hit another session.
+func resolveLocalTarget(name string) (string, error) {
 	if resolved, ok := lookupSessionID(name); ok {
 		return resolved, nil
 	}
@@ -531,17 +531,19 @@ func hasSession(name string) bool {
 	return ok
 }
 
-// Switch makes tmux switch the client to the session. id is used directly when
-// known; otherwise the session's id is resolved by exact name.
-func Switch(name, id string) error {
-	target, err := resolveLocalTarget(name, id)
+// Switch makes tmux switch the client to the session, resolving its id by
+// exact name at the moment of switching.
+func Switch(name string) error {
+	target, err := resolveLocalTarget(name)
 	if err != nil {
 		return logged("switch", err, "session", name)
 	}
 	return logged("switch", run("tmux", "switch-client", "-t", target), "session", name)
 }
 
-// New creates a detached session named name and switches the client to it.
+// New creates a detached session named name and switches the client to it by
+// the id creation printed: tmux may store the name rewritten, so looking it up
+// again by name could miss the session just made.
 func New(name string) error {
 	out, err := exec.Command("tmux", "new-session", "-d", "-P", "-F", "#{session_id}", "-s", tmuxArg(name)).CombinedOutput()
 	if err != nil {
@@ -551,12 +553,12 @@ func New(name string) error {
 		return logged("new", err, "session", name)
 	}
 	id := lastLine(strings.TrimSpace(string(out)))
-	return Switch(name, id)
+	return logged("switch", run("tmux", "switch-client", "-t", id), "session", name, "id", id)
 }
 
 // Rename renames a tmux session.
 func Rename(oldName, newName string) error {
-	target, err := resolveLocalTarget(oldName, "")
+	target, err := resolveLocalTarget(oldName)
 	if err != nil {
 		return logged("rename", err, "session", oldName, "to", newName)
 	}
@@ -565,7 +567,7 @@ func Rename(oldName, newName string) error {
 
 // Kill kills a tmux session.
 func Kill(name string) error {
-	target, err := resolveLocalTarget(name, "")
+	target, err := resolveLocalTarget(name)
 	if err != nil {
 		return logged("kill", err, "session", name)
 	}
