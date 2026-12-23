@@ -836,7 +836,7 @@ func parseSessions(raw string) []sessionMeta {
 }
 
 // parsePanes parses `tmux list-panes -a -F paneFormat` into, per session:
-// the cwd (active window's pane, else the first seen), the distinct non-shell
+// the cwd (active window's active pane, else the first seen), the distinct non-shell
 // commands in first-seen order, whether any window's bell is set, and the
 // agent pane's id and title -- the focused pane if it runs the agent, else
 // the first agent pane seen -- the most urgent state any pane reported, and
@@ -883,7 +883,7 @@ func parsePanes(raw string, names map[string]string) (cwds map[string]string, ap
 		if _, ok := fallbackCWD[name]; !ok {
 			fallbackCWD[name] = path
 		}
-		if windowActive && !activeCWD[name] {
+		if windowActive && paneActive && !activeCWD[name] {
 			cwds[name] = path
 			activeCWD[name] = true
 		}

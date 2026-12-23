@@ -53,6 +53,18 @@ func TestParsePanesPicksAgentPane(t *testing.T) {
 	}
 }
 
+func TestParsePanesUsesActivePaneCWD(t *testing.T) {
+	const panes = "" +
+		"$split|1|0|0|%1|24|||||bash|/home/u/pane0|left\n" +
+		"$split|1|1|0|%2|24|||||bash|/home/u/pane1|right\n" +
+		"$split|0|1|0|%3|24|||||bash|/home/u/other|other\n"
+
+	cwds, _, _, _, _, _, _ := parsePanes(panes, map[string]string{"$split": "split"})
+	if got := cwds["split"]; got != "/home/u/pane1" {
+		t.Errorf("cwd = %q, want /home/u/pane1", got)
+	}
+}
+
 func TestBuildExcludesCurrentAndSortsByLastAttached(t *testing.T) {
 	// id|created|activity|attached|windows|last_attached|name
 	sessions := "" +
