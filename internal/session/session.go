@@ -540,12 +540,24 @@ func Switch(name string) error {
 	return logged("switch", run("tmux", "switch-client", "-t", target), "session", name)
 }
 
+// duplicateSession extracts the stored session name from tmux's
+// "duplicate session: <name>" error output.
+func duplicateSession(out string) (string, bool) {
+	line := lastLine(strings.TrimRight(out, "\r\n"))
+	name, ok := strings.CutPrefix(line, "duplicate session: ")
+	return name, ok && name != ""
+}
+
 // New creates a detached session named name and switches the client to it by
 // the id creation printed: tmux may store the name rewritten, so looking it up
-// again by name could miss the session just made.
+// again by name could miss the session just made. When tmux reports a
+// duplicate session, it switches to the stored name tmux printed back.
 func New(name string) error {
-	out, err := exec.Command("tmux", "new-session", "-d", "-P", "-F", "#{session_id}", "-s", tmuxName(name)).CombinedOutput()
+	out, err := tmuxRead("new-session", "-d", "-P", "-F", "#{session_id}", "-s", tmuxName(name)).CombinedOutput()
 	if err != nil {
+		if existing, ok := duplicateSession(string(out)); ok {
+			return Switch(existing)
+		}
 		if msg := strings.TrimSpace(string(out)); msg != "" {
 			err = fmt.Errorf("%w: %s", err, lastLine(msg))
 		}

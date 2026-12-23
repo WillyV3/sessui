@@ -470,9 +470,9 @@ func runSSH(host, remote string, limit time.Duration) (string, error) {
 			return "", fmt.Errorf("no answer in %v", limit)
 		}
 		if msg := strings.TrimSpace(string(out)); msg != "" {
-			return "", fmt.Errorf("%w: %s", err, lastLine(msg))
+			return string(out), fmt.Errorf("%w: %s", err, lastLine(msg))
 		}
-		return "", err
+		return string(out), err
 	}
 	return string(out), nil
 }
@@ -503,17 +503,22 @@ func NewRemote(host, name string) error {
 	// reason to refuse to take the user to it. Match exact name via
 	// list-sessions instead of has-session -t, which parses ".", ":" and "$".
 	remote := remotePrelude + remoteLookupID(name) +
-		`[ -n "$id" ] && printf '%s|%s\n' "$id" ` + quote(name) + ` || tmux new-session -d -P -F '#{session_id}|#{session_name}' -s ` + quote(tmuxName(name))
+		`[ -n "$id" ] && printf '%s|%s\n' "$id" ` + quote(name) + ` || tmux -u new-session -d -P -F '#{session_id}|#{session_name}' -s ` + quote(tmuxName(name))
 	out, err := runSSH(host, remote, createTimeout)
-	if err == nil && strings.Contains(out, noTmuxMarker) {
-		err = errNoTmux
+	if err != nil {
+		if existing, ok := duplicateSession(out); ok {
+			timed("new-remote", start, nil, "host", host, "session", name, "stored", existing)
+			return attachRemote(host, existing, "")
+		}
+		return timed("new-remote", start, err, "host", host, "session", name)
+	}
+	if strings.Contains(out, noTmuxMarker) {
+		return timed("new-remote", start, errNoTmux, "host", host, "session", name)
 	}
 	line := lastLine(strings.TrimSuffix(out, "\n"))
 	id, stored, ok := strings.Cut(line, "|")
-	if err == nil && (!ok || !strings.HasPrefix(id, "$")) {
+	if !ok || !strings.HasPrefix(id, "$") {
 		err = fmt.Errorf("new-session printed no session id: %q", line)
-	}
-	if err != nil {
 		return timed("new-remote", start, err, "host", host, "session", name)
 	}
 	timed("new-remote", start, nil, "host", host, "session", name, "stored", stored, "id", id)

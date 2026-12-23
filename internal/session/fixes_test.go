@@ -1206,3 +1206,86 @@ func TestRenameRewrittenNameRetagsView(t *testing.T) {
 		t.Errorf(`RenameOn("", "src", r\s) = (%q, %v), want (%q, nil)`, got, err, `r\\s`)
 	}
 }
+
+// Creating the same rewritten name twice locally must switch to the existing
+// session instead of failing with "duplicate session: a\\b".
+func TestNewDuplicateRewrittenNameSwitches(t *testing.T) {
+	privateServer(t)
+	attachClient(t, "probe")
+
+	for _, tc := range []struct{ typed, stored string }{
+		{`a\b`, `a\\b`},
+		{`a\b `, `a\\b `},
+	} {
+		if err := New(tc.typed); err != nil {
+			t.Fatalf("first New(%q): %v", tc.typed, err)
+		}
+		if err := Switch("probe"); err != nil {
+			t.Fatalf("Switch(probe): %v", err)
+		}
+		before := sessionCount(t)
+		if err := New(tc.typed); err != nil {
+			t.Fatalf("second New(%q): %v", tc.typed, err)
+		}
+		out, _ := exec.Command("tmux", "-u", "list-clients", "-F", "#{client_session}").Output()
+		if got := strings.TrimSuffix(string(out), "\n"); got != tc.stored {
+			t.Errorf("client session after second New(%q) = %q, want %q", tc.typed, got, tc.stored)
+		}
+		if got := sessionCount(t); got != before {
+			t.Errorf("second New(%q) changed session count to %d, want %d", tc.typed, got, before)
+		}
+	}
+}
+
+// Creating the same rewritten name twice on a remote host must attach to the
+// existing far session (reusing an open view or opening one tagged with the
+// stored name) instead of failing with "duplicate session: a\\b".
+func TestNewRemoteDuplicateRewrittenNameAttaches(t *testing.T) {
+	farTmux := farSSH(t)
+	privateServer(t)
+
+	if err := NewRemote("box", `a\b`); err != nil && !strings.Contains(err.Error(), "no current client") {
+		t.Fatalf(`first NewRemote(box, a\b): %v`, err)
+	}
+	v1, err := findView("box", `a\\b`)
+	if err != nil || v1.session == "" {
+		t.Fatalf(`no view after first NewRemote(box, a\b): %+v %v`, v1, err)
+	}
+
+	// Second call while the view is already open reuses it.
+	if err := NewRemote("box", `a\b`); err != nil && !strings.Contains(err.Error(), "no current client") {
+		t.Fatalf(`second NewRemote(box, a\b): %v`, err)
+	}
+	if got := sessionCount(t); got != 2 {
+		t.Errorf("second NewRemote made another view: %d sessions, want 2", got)
+	}
+
+	// With the view closed, calling NewRemote again opens a view onto the
+	// existing far a\\b session instead of failing with duplicate session.
+	if err := CloseViews("box"); err != nil {
+		t.Fatalf("CloseViews(box): %v", err)
+	}
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if out, _ := farTmux("list-clients"); strings.TrimSpace(out) == "" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("first view's far client did not disconnect after CloseViews")
+		}
+	}
+	if err := NewRemote("box", `a\b`); err != nil && !strings.Contains(err.Error(), "no current client") {
+		t.Fatalf(`third NewRemote(box, a\b) after CloseViews: %v`, err)
+	}
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		out, _ := farTmux("list-clients", "-F", "#{client_session}")
+		if strings.TrimSpace(out) == `a\\b` {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf(`no view attached to far a\\b after CloseViews: clients %q`, out)
+		}
+	}
+	if v2, err := findView("box", `a\\b`); err != nil || v2.session == "" {
+		t.Errorf(`no tagged view for a\\b after third NewRemote: %+v %v`, v2, err)
+	}
+}
