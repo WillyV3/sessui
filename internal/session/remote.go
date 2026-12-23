@@ -373,14 +373,10 @@ func AttachRemote(host, name, id string) error {
 // depends on the version: 3.4 does not pick the last. Only when a client is
 // attached here: with none, switch-client would move whichever client it
 // found.
-func viewCommand(host, name, id string) []string {
-	target := id
-	if target == "" {
-		// No session id is known (e.g. an open view whose host has not
-		// answered yet); exact(name) is the only target available.
-		target = exact(name)
-	}
-	far := remotePrelude + "tmux -u attach -t " + quote(target)
+func viewCommand(host, name, _ string) []string {
+	far := remotePrelude + remoteLookupID(name) +
+		`[ -n "$id" ] || { printf "can't find session: %s\n" ` + quote(name) + ` >&2; exit 1; }; ` +
+		`tmux -u attach -t "$id"`
 	back := `"$@"; tmux if-shell -t "$TMUX_PANE" -F '#{session_attached}' 'switch-client -l'`
 	return append(append([]string{"sh", "-c", back, "sessui", "ssh"}, sshArgs(host)...), "-t", far)
 }
@@ -514,40 +510,52 @@ func runOn(host string, args ...string) error {
 	return timed(args[0], start, err, "host", host, "args", args[1:])
 }
 
+// runOnTarget resolves name to its "$N" id on host at action time and runs
+// tmux <subcmd> -t "$id" <extra...> in one ssh round trip. Failing before
+// acting prevents a stale id from hitting a different session after a server
+// restart, and avoids "=name" fallback where tmux parses ".", ":" and "$".
+func runOnTarget(host, name, subcmd string, extra ...string) error {
+	start := time.Now()
+	quoted := make([]string, len(extra))
+	for i, a := range extra {
+		quoted[i] = quote(a)
+	}
+	cmd := "tmux " + subcmd + ` -t "$id"`
+	if len(quoted) > 0 {
+		cmd += " " + strings.Join(quoted, " ")
+	}
+	remote := remotePrelude + remoteLookupID(name) +
+		`[ -n "$id" ] || { printf "can't find session: %s\n" ` + quote(name) + ` >&2; exit 1; }; ` +
+		cmd
+	_, err := runSSH(host, remote)
+	return timed(subcmd, start, err, "host", host, "session", name)
+}
+
 // KillOn kills a session on host ("" = local). A killed remote session's
 // view here needs no cleanup: its ssh exits, the pane closes, and tmux drops
 // the session with its last window.
 func KillOn(host, name, id string) error {
-	target := id
 	if host == "" {
-		var err error
-		if target, err = resolveLocalTarget(name, id); err != nil {
+		target, err := resolveLocalTarget(name, id)
+		if err != nil {
 			return logged("kill-session", err, "session", name)
 		}
-	} else if target == "" {
-		// No session id is known (e.g. a view whose host has not answered
-		// yet); exact(name) is the only target available.
-		target = exact(name)
+		return runOn("", "kill-session", "-t", target)
 	}
-	return runOn(host, "kill-session", "-t", target)
+	return runOnTarget(host, name, "kill-session")
 }
 
 // RenameOn renames a session on host ("" = local). A view open on a far one
 // stays attached to it through the rename, so its tag is told the new name.
 func RenameOn(host, oldName, id, newName string) error {
-	target := id
 	if host == "" {
-		var err error
-		if target, err = resolveLocalTarget(oldName, id); err != nil {
+		target, err := resolveLocalTarget(oldName, id)
+		if err != nil {
 			return logged("rename-session", err, "session", oldName, "to", newName)
 		}
-	} else if target == "" {
-		// No session id is known (e.g. a view whose host has not answered
-		// yet); exact(oldName) is the only target available.
-		target = exact(oldName)
+		return runOn("", "rename-session", "-t", target, "--", newName)
 	}
-	err := runOn(host, "rename-session", "-t", target, "--", newName)
-	if err != nil || host == "" {
+	if err := runOnTarget(host, oldName, "rename-session", "--", newName); err != nil {
 		return err
 	}
 	if v, _ := findView(host, oldName); v.pane != "" {

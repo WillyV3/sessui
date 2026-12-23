@@ -516,11 +516,12 @@ func TestViewCommand(t *testing.T) {
 	if !strings.Contains(argv[2], `"$@"; tmux if-shell`) || !strings.Contains(argv[2], "switch-client -l") {
 		t.Errorf("the view does not send its client back itself: %s", argv[2])
 	}
-	if far := argv[len(argv)-1]; !strings.Contains(far, "tmux -u attach -t '$7'") {
-		t.Errorf("far command with id: %s", far)
+	far := argv[len(argv)-1]
+	if !strings.Contains(far, `[ "$s" = 'work' ]`) || !strings.Contains(far, `tmux -u attach -t "$id"`) {
+		t.Errorf("far command does not resolve by exact name and attach to $id: %s", far)
 	}
-	if fallback := viewCommand("mac", "work", ""); !strings.Contains(fallback[len(fallback)-1], "tmux -u attach -t '=work'") {
-		t.Errorf("far command without id: %s", fallback[len(fallback)-1])
+	if strings.Contains(far, "'$7'") || strings.Contains(far, "'=work'") {
+		t.Errorf("far command must not hardcode cached id or =name: %s", far)
 	}
 	if !slices.Contains(argv, "ControlMaster=auto") || !slices.Contains(argv, "mac") {
 		t.Errorf("ssh's arguments are not passed one by one: %q", argv)
@@ -762,5 +763,95 @@ func TestNewRemoteTrailingPipe(t *testing.T) {
 	}
 	if v, err := findView("box", "trailing|"); err != nil || v.session == "" {
 		t.Fatalf("expected view for existing trailing| session, got %+v (findErr=%v, newErr=%v)", v, err, newErr)
+	}
+}
+
+// A stale "$0" id after a server restart must never hit the different session
+// that reused "$0", and a missing id must resolve by exact name instead of
+// falling back to "=name".
+func TestStaleIDAndMissingIDResolveByExactName(t *testing.T) {
+	farTmux := farSSH(t)
+	privateServer(t)
+
+	// Start far server with "old" at $0, then restart so "other" reuses $0.
+	out, err := farTmux("new-session", "-d", "-P", "-F", "#{session_id}", "-s", "old", "cat")
+	if err != nil {
+		t.Fatalf("far new-session old: %v: %s", err, out)
+	}
+	staleID := strings.TrimSpace(out)
+	farTmux("kill-server")
+	out, err = farTmux("new-session", "-d", "-P", "-F", "#{session_id}", "-s", "other", "cat")
+	if err != nil {
+		t.Fatalf("far new-session other: %v: %s", err, out)
+	}
+	if reused := strings.TrimSpace(out); reused != staleID {
+		t.Fatalf("expected restarted server to reuse %s, got %s", staleID, reused)
+	}
+
+	farHas := func(name string) bool {
+		listed, err := farTmux("list-sessions", "-F", "#{session_name}")
+		if err != nil {
+			return false
+		}
+		return slices.Contains(strings.Split(strings.TrimSuffix(listed, "\n"), "\n"), name)
+	}
+
+	if err := KillOn("box", "old", staleID); err == nil {
+		t.Errorf("KillOn with stale %s succeeded", staleID)
+	}
+	if !farHas("other") {
+		t.Fatalf("KillOn with stale %s killed %q on the restarted far server", staleID, "other")
+	}
+
+	if err := RenameOn("box", "old", staleID, "stolen"); err == nil {
+		t.Errorf("RenameOn with stale %s succeeded", staleID)
+	}
+	if !farHas("other") || farHas("stolen") {
+		t.Fatalf("RenameOn with stale %s renamed %q on the restarted far server", staleID, "other")
+	}
+
+	// viewCommand's far snippet must also fail for the missing "old" name
+	// rather than attaching to the reused staleID.
+	argv := viewCommand("box", "old", staleID)
+	if out, err := runSSH("box", argv[len(argv)-1]); err == nil || !strings.Contains(err.Error(), "can't find session") {
+		t.Errorf("viewCommand far snippet with stale %s: out=%q err=%v, want can't find session", staleID, out, err)
+	}
+
+	// Missing id on remote names containing "." and ":" must resolve by exact
+	// name, not fall back to "=name".
+	for _, name := range []string{"app", "app.0", "api:dev"} {
+		if out, err := farTmux("new-session", "-d", "-s", name, "cat"); err != nil {
+			t.Fatalf("far new-session %s: %v: %s", name, err, out)
+		}
+	}
+	if err := KillOn("box", "app.0", ""); err != nil {
+		t.Errorf("KillOn(box, app.0, \"\"): %v", err)
+	}
+	if !farHas("app") || farHas("app.0") {
+		t.Errorf("after KillOn(box, app.0): app=%v app.0=%v", farHas("app"), farHas("app.0"))
+	}
+	if err := RenameOn("box", "api:dev", "", "api-dev"); err != nil {
+		t.Errorf("RenameOn(box, api:dev, \"\"): %v", err)
+	}
+	if !farHas("api-dev") || farHas("api:dev") {
+		t.Errorf("after RenameOn(box, api:dev): api-dev=%v api:dev=%v", farHas("api-dev"), farHas("api:dev"))
+	}
+
+	// Local KillOn and RenameOn must also refuse a stale id.
+	probeID, ok := lookupSessionID("probe")
+	if !ok {
+		t.Fatal("probe session missing")
+	}
+	if err := KillOn("", "old", probeID); err == nil {
+		t.Errorf("local KillOn with stale %s succeeded", probeID)
+	}
+	if !hasSession("probe") {
+		t.Fatalf("local KillOn with stale %s killed probe", probeID)
+	}
+	if err := RenameOn("", "old", probeID, "stolen"); err == nil {
+		t.Errorf("local RenameOn with stale %s succeeded", probeID)
+	}
+	if !hasSession("probe") || hasSession("stolen") {
+		t.Fatalf("local RenameOn with stale %s renamed probe", probeID)
 	}
 }

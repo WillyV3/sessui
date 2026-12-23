@@ -507,12 +507,9 @@ func lookupSessionID(name string) (string, bool) {
 	return "", false
 }
 
-// resolveLocalTarget returns id when known, else looks up the local session's
-// "$N" id by exact name.
-func resolveLocalTarget(name, id string) (string, error) {
-	if id != "" {
-		return id, nil
-	}
+// resolveLocalTarget looks up the local session's "$N" id by exact name,
+// ignoring any cached id that may have gone stale after a server restart.
+func resolveLocalTarget(name, _ string) (string, error) {
 	if resolved, ok := lookupSessionID(name); ok {
 		return resolved, nil
 	}
