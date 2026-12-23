@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -760,15 +761,36 @@ func TestTheFramePaintsItsOwnGround(t *testing.T) {
 // here, so the prompt says where.
 func TestKillPromptNamesTheMachine(t *testing.T) {
 	m := New()
-	far := killOverlay(m.huhTheme, 80, "work", "mac", func(string) error { return nil })
+	far := killOverlay(m.huhTheme, 80, "work", "mac", nil, func(string) error { return nil })
 	far.Init()
 	if !strings.Contains(far.View(), "kill work on mac?") {
 		t.Errorf("far kill prompt: %q", far.View())
 	}
-	local := killOverlay(m.huhTheme, 80, "work", "", func(string) error { return nil })
+	local := killOverlay(m.huhTheme, 80, "work", "", nil, func(string) error { return nil })
 	local.Init()
 	if !strings.Contains(local.View(), "kill work?") {
 		t.Errorf("local kill prompt: %q", local.View())
+	}
+}
+
+func TestDoAndReloadMergesRemoteSessions(t *testing.T) {
+	dir := t.TempDir()
+	script := "#!/bin/sh\nprintf '$0|1700000000|1700000900|0|1|1700000900|far\\n@@sessui@@\\n$0|1|1|0|%%1|24|||||bash|/far|shell\\n'\n"
+	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	var w session.Watcher
+	w.RefreshOne(context.Background(), "box")
+
+	msg := doAndReload(reloadCmd(&w, []string{"box"}), func() error { return nil })()
+	rm, ok := msg.(reloadMsg)
+	if !ok || rm.err != nil {
+		t.Fatalf("doAndReload msg = %#v", msg)
+	}
+	if !slices.ContainsFunc(rm.sessions, func(s session.Session) bool { return s.Host == "box" && s.Name == "far" }) {
+		t.Errorf("remote session missing after doAndReload: %+v", rm.sessions)
 	}
 }
 

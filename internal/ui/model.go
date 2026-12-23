@@ -564,6 +564,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if s, ok := m.selected(); ok {
 			host, id, w := s.Host, s.ID, m.watcher
 			m.overlay = renameOverlay(m.huhTheme, m.contentWidth(), s.Name,
+				reloadCmd(w, m.cfg.Hosts),
 				func(old, new string) error {
 					if err := session.RenameOn(host, old, id, new); err != nil {
 						return err
@@ -583,6 +584,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if s, ok := m.selected(); ok {
 			host, id, w := s.Host, s.ID, m.watcher
 			m.overlay = killOverlay(m.huhTheme, m.contentWidth(), s.Name, host,
+				reloadCmd(w, m.cfg.Hosts),
 				func(name string) error {
 					if err := session.KillOn(host, name, id); err != nil {
 						return err
@@ -683,13 +685,12 @@ func doAndQuit(action func() error) tea.Cmd {
 
 // doAndReload runs an action and reloads only on success, so a failure's
 // error is not stomped by a clean reload.
-func doAndReload(action func() error) tea.Cmd {
+func doAndReload(reload tea.Cmd, action func() error) tea.Cmd {
 	return func() tea.Msg {
 		if err := action(); err != nil {
 			return actionFailedMsg{err}
 		}
-		sessions, err := session.List()
-		return reloadMsg{sessions: sessions, err: err}
+		return reload()
 	}
 }
 

@@ -80,7 +80,7 @@ func compactForm(theme *huh.Theme, width int, group *huh.Group) *huh.Form {
 
 // renameOverlay is a one-field form prefilled with the current name. rename
 // is injected so completing the form never has to shell out to be tested.
-func renameOverlay(theme *huh.Theme, width int, target string, rename func(old, new string) error) tea.Model {
+func renameOverlay(theme *huh.Theme, width int, target string, reload tea.Cmd, rename func(old, new string) error) tea.Model {
 	name := target
 	field := huh.NewInput().
 		Title("rename (esc cancel): ").
@@ -97,7 +97,7 @@ func renameOverlay(theme *huh.Theme, width int, target string, rename func(old, 
 			if newName == "" || newName == target {
 				return nil // unchanged name, nothing to do
 			}
-			return doAndReload(func() error { return rename(target, newName) })
+			return doAndReload(reload, func() error { return rename(target, newName) })
 		},
 	}
 }
@@ -111,7 +111,7 @@ func requireNonEmpty(s string) error {
 
 // killOverlay is a one-field confirm defaulting to "no". kill runs only on an
 // affirmative completion.
-func killOverlay(theme *huh.Theme, width int, target, host string, kill func(name string) error) tea.Model {
+func killOverlay(theme *huh.Theme, width int, target, host string, reload tea.Cmd, kill func(name string) error) tea.Model {
 	var confirmed bool
 	// A far session is killed on its own machine, open here or not; say where.
 	where := ""
@@ -129,7 +129,7 @@ func killOverlay(theme *huh.Theme, width int, target, host string, kill func(nam
 			if !confirmed {
 				return nil // "no": same as esc
 			}
-			return doAndReload(func() error { return kill(target) })
+			return doAndReload(reload, func() error { return kill(target) })
 		},
 	}
 }
