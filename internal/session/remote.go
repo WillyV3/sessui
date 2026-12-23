@@ -304,7 +304,7 @@ func findView(host, name string) (viewAt, error) {
 //
 // tmux cannot switch a client across machines; a local session wrapping the
 // attachment is what makes a far session something switch-client can reach.
-func openView(host, name string) (viewAt, error) {
+func openView(host, name, id string) (viewAt, error) {
 	label := viewLabel(host, name)
 	for n := 1; ; n++ {
 		s := label
@@ -313,9 +313,10 @@ func openView(host, name string) (viewAt, error) {
 			// tmux-resurrect restored for one. It is not ours to move.
 			s = fmt.Sprintf("%s-%d", label, n)
 		}
-		args := append([]string{"new-session", "-d", "-P", "-F", "#{session_id}|#{pane_id}", "-s", s}, viewCommand(host, name)...)
-		// Targeted by the new session's name: with no target they land on the
-		// caller's pane, which inside tmux is sessui's popup, and are lost.
+		args := append([]string{"new-session", "-d", "-P", "-F", "#{session_id}|#{pane_id}", "-s", s}, viewCommand(host, name, id)...)
+		// Targeted by the new session's name because its id does not exist yet
+		// inside this chained call (viewLabel strips "." and ":"); with no
+		// target the options land on the caller's pane and are lost.
 		at := exact(s) + ":"
 		args = append(args, ";", "set-option", "-p", "-t", at, tagHost, host, ";", "set-option", "-p", "-t", at, tagSession, name)
 		out, err := exec.Command("tmux", args...).CombinedOutput()
@@ -332,13 +333,13 @@ func openView(host, name string) (viewAt, error) {
 
 // AttachRemote switches to a remote session through its view here, opening
 // one first when there is none. Idempotent: a second enter reuses the view.
-func AttachRemote(host, name string) error {
+func AttachRemote(host, name, id string) error {
 	if nested() {
 		return logged("attach-remote", refuseNested(), "host", host, "session", name)
 	}
 	v, err := findView(host, name)
 	if err == nil && v.session == "" {
-		if v, err = openView(host, name); err == nil {
+		if v, err = openView(host, name, id); err == nil {
 			Log.Info("attach-remote", "host", host, "session", name, "view", v.session)
 		}
 	}
@@ -371,8 +372,14 @@ func AttachRemote(host, name string) error {
 // depends on the version: 3.4 does not pick the last. Only when a client is
 // attached here: with none, switch-client would move whichever client it
 // found.
-func viewCommand(host, name string) []string {
-	far := remotePrelude + "tmux -u attach -t " + quote(exact(name))
+func viewCommand(host, name, id string) []string {
+	target := id
+	if target == "" {
+		// No session id is known (e.g. an open view whose host has not
+		// answered yet); exact(name) is the only target available.
+		target = exact(name)
+	}
+	far := remotePrelude + "tmux -u attach -t " + quote(target)
 	back := `"$@"; tmux if-shell -t "$TMUX_PANE" -F '#{session_attached}' 'switch-client -l'`
 	return append(append([]string{"sh", "-c", back, "sessui", "ssh"}, sshArgs(host)...), "-t", far)
 }
@@ -443,12 +450,26 @@ func NewRemote(host, name string) error {
 	}
 	start := time.Now()
 	// `new-session` fails when the name is taken, and "already there" is no
-	// reason to refuse to take the user to it.
-	remote := remotePrelude + "tmux has-session -t " + quote(exact(name)) + " 2>/dev/null || tmux new-session -d -s " + quote(name)
-	if err := timed("new-remote", start, run("ssh", append(sshArgs(host), remote)...), "host", host, "session", name); err != nil {
-		return err
+	// reason to refuse to take the user to it. Match exact name via
+	// list-sessions instead of has-session -t, which parses ".", ":" and "$".
+	q := quote(name)
+	remote := remotePrelude +
+		`id=$(tmux -u list-sessions -F '#{session_id}|#{session_name}' 2>/dev/null | ` +
+		`while IFS='|' read -r i s; do [ "$s" = ` + q + ` ] && { printf '%s\n' "$i"; break; }; done); ` +
+		`[ -n "$id" ] && printf '%s\n' "$id" || tmux new-session -d -P -F '#{session_id}' -s ` + q
+	out, err := exec.Command("ssh", append(sshArgs(host), remote)...).CombinedOutput()
+	if err != nil {
+		if msg := strings.TrimSpace(string(out)); msg != "" {
+			err = fmt.Errorf("%w: %s", err, lastLine(msg))
+		}
+		return timed("new-remote", start, err, "host", host, "session", name)
 	}
-	return AttachRemote(host, name)
+	timed("new-remote", start, nil, "host", host, "session", name)
+	id := lastLine(strings.TrimSpace(string(out)))
+	if !strings.HasPrefix(id, "$") {
+		id = ""
+	}
+	return AttachRemote(host, name, id)
 }
 
 // runOn executes a tmux command on host, or locally when host is "". Every
@@ -470,14 +491,36 @@ func runOn(host string, args ...string) error {
 // KillOn kills a session on host ("" = local). A killed remote session's
 // view here needs no cleanup: its ssh exits, the pane closes, and tmux drops
 // the session with its last window.
-func KillOn(host, name string) error {
-	return runOn(host, "kill-session", "-t", exact(name))
+func KillOn(host, name, id string) error {
+	target := id
+	if host == "" {
+		var err error
+		if target, err = resolveLocalTarget(name, id); err != nil {
+			return logged("kill-session", err, "session", name)
+		}
+	} else if target == "" {
+		// No session id is known (e.g. a view whose host has not answered
+		// yet); exact(name) is the only target available.
+		target = exact(name)
+	}
+	return runOn(host, "kill-session", "-t", target)
 }
 
 // RenameOn renames a session on host ("" = local). A view open on a far one
 // stays attached to it through the rename, so its tag is told the new name.
-func RenameOn(host, oldName, newName string) error {
-	err := runOn(host, "rename-session", "-t", exact(oldName), newName)
+func RenameOn(host, oldName, id, newName string) error {
+	target := id
+	if host == "" {
+		var err error
+		if target, err = resolveLocalTarget(oldName, id); err != nil {
+			return logged("rename-session", err, "session", oldName, "to", newName)
+		}
+	} else if target == "" {
+		// No session id is known (e.g. a view whose host has not answered
+		// yet); exact(oldName) is the only target available.
+		target = exact(oldName)
+	}
+	err := runOn(host, "rename-session", "-t", target, newName)
 	if err != nil || host == "" {
 		return err
 	}

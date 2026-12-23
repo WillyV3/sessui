@@ -269,9 +269,9 @@ func TestLocalTmuxStepsAsideInAView(t *testing.T) {
 	}
 	// No client is attached in a test, so each switch itself fails; what it
 	// does to the session on the way is what is under test.
-	AttachRemote("mac", "new")
-	Switch(lookalike)
-	Switch("probe")
+	AttachRemote("mac", "new", "")
+	Switch(lookalike, "")
+	Switch("probe", "")
 
 	// tmux returns before the pane's command has started.
 	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(20 * time.Millisecond) {
@@ -302,7 +302,7 @@ func TestLocalTmuxStepsAsideInAView(t *testing.T) {
 	}
 	// A second enter goes back to the same view.
 	before := sessionCount(t)
-	AttachRemote("mac", "new")
+	AttachRemote("mac", "new", "")
 	if got := sessionCount(t); got != before {
 		t.Errorf("opening it again made another session: %d, was %d", got, before)
 	}
@@ -314,7 +314,7 @@ func TestNestedViewOpensNoRemote(t *testing.T) {
 	sshRan := fakeSSH(t)
 	privateServer(t)
 	t.Setenv("SESSUI_NESTED", "1")
-	err := AttachRemote("mac", "work")
+	err := AttachRemote("mac", "work", "")
 	if !errors.Is(err, errNested) {
 		t.Errorf("AttachRemote from a nested view: %v", err)
 	}
@@ -333,9 +333,9 @@ func TestNestedViewOpensNoRemote(t *testing.T) {
 	}
 	// A view that is already open over here leads back out just the same.
 	t.Setenv("SESSUI_NESTED", "")
-	AttachRemote("home", "base")
+	AttachRemote("home", "base", "")
 	t.Setenv("SESSUI_NESTED", "1")
-	if err := AttachRemote("home", "base"); !errors.Is(err, errNested) {
+	if err := AttachRemote("home", "base", ""); !errors.Is(err, errNested) {
 		t.Errorf("an open view entered from a nested one: %v", err)
 	}
 }
@@ -364,7 +364,7 @@ func TestLogRecordsActionsAndRotates(t *testing.T) {
 	}
 
 	Kill("no-such-session")
-	AttachRemote("box", "api")
+	AttachRemote("box", "api", "")
 
 	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
 		t.Errorf("the log is %v, want 0600: it holds session and host names", fi.Mode().Perm())
@@ -407,7 +407,7 @@ func TestAViewIsItsTagsNotItsName(t *testing.T) {
 		t.Fatalf("a shell named %s was taken for the view: %+v", husk, v)
 	}
 
-	AttachRemote("mac", "work") // no client in a test: the switch fails, the view is made
+	AttachRemote("mac", "work", "") // no client in a test: the switch fails, the view is made
 	v, err := findView("mac", "work")
 	if err != nil || v.session == "" {
 		t.Fatalf("no view was opened beside the shell: %+v %v", v, err)
@@ -445,13 +445,13 @@ func TestAViewIsItsTagsNotItsName(t *testing.T) {
 	// back to, and no second one is made.
 	exec.Command("tmux", "new-window", "-t", v.session, "cat").Run()
 	before := sessionCount(t)
-	AttachRemote("mac", "work")
+	AttachRemote("mac", "work", "")
 	if again, _ := findView("mac", "work"); again.session != v.session || again.front || sessionCount(t) != before {
 		t.Errorf("with a local window in front: view %+v (was %+v), %d sessions (was %d)", again, v, sessionCount(t), before)
 	}
 
 	// Renamed over there, the view follows the session, and its tag says so.
-	if err := RenameOn("mac", "work", "job"); err != nil {
+	if err := RenameOn("mac", "work", "$9", "job"); err != nil {
 		t.Fatalf("RenameOn: %v", err)
 	}
 	if moved, _ := findView("mac", "job"); moved.session != v.session {
@@ -509,18 +509,89 @@ func TestAFarSessionIsOneRowOpenOrNot(t *testing.T) {
 // without it every non-ASCII character in the view is drawn as "_". The
 // command is separate arguments, so no shell on this machine parses it.
 func TestViewCommand(t *testing.T) {
-	argv := viewCommand("mac", "work")
+	argv := viewCommand("mac", "work", "$7")
 	if len(argv) < 6 || argv[0] != "sh" || argv[1] != "-c" || argv[4] != "ssh" {
 		t.Fatalf("view command: %q", argv)
 	}
 	if !strings.Contains(argv[2], `"$@"; tmux if-shell`) || !strings.Contains(argv[2], "switch-client -l") {
 		t.Errorf("the view does not send its client back itself: %s", argv[2])
 	}
-	if far := argv[len(argv)-1]; !strings.Contains(far, "tmux -u attach -t '=work'") {
-		t.Errorf("far command: %s", far)
+	if far := argv[len(argv)-1]; !strings.Contains(far, "tmux -u attach -t '$7'") {
+		t.Errorf("far command with id: %s", far)
+	}
+	if fallback := viewCommand("mac", "work", ""); !strings.Contains(fallback[len(fallback)-1], "tmux -u attach -t '=work'") {
+		t.Errorf("far command without id: %s", fallback[len(fallback)-1])
 	}
 	if !slices.Contains(argv, "ControlMaster=auto") || !slices.Contains(argv, "mac") {
 		t.Errorf("ssh's arguments are not passed one by one: %q", argv)
+	}
+}
+
+// Sessions whose names contain "." or ":" must be targeted by their "$N" id,
+// never by "=name", because tmux still parses "." and ":" in a target and
+// hits the wrong session or fails with "can't find pane".
+func TestTargetsWithDotsAndColons(t *testing.T) {
+	privateServer(t)
+	for _, name := range []string{"app", "app.0", "api", "api:dev"} {
+		if out, err := exec.Command("tmux", "new-session", "-d", "-s", name, "cat").CombinedOutput(); err != nil {
+			t.Fatalf("new-session %s: %v: %s", name, err, out)
+		}
+	}
+
+	if err := Kill("app.0"); err != nil {
+		t.Fatalf("Kill(app.0): %v", err)
+	}
+	if !hasSession("app") || hasSession("app.0") {
+		t.Fatalf("after Kill(app.0): app=%v app.0=%v", hasSession("app"), hasSession("app.0"))
+	}
+	if err := Kill("app.0"); err == nil || !hasSession("app") {
+		t.Fatalf("second Kill(app.0): err=%v, app=%v", err, hasSession("app"))
+	}
+
+	if err := Rename("api:dev", "api-dev"); err != nil {
+		t.Fatalf("Rename(api:dev): %v", err)
+	}
+	if !hasSession("api") || !hasSession("api-dev") || hasSession("api:dev") {
+		t.Fatalf("after Rename(api:dev): api=%v api-dev=%v api:dev=%v", hasSession("api"), hasSession("api-dev"), hasSession("api:dev"))
+	}
+
+	// Attach a real client via a second isolated tmux server so New("v1.2")
+	// exercises switch-client on a dotted session name.
+	outerDir, err := os.MkdirTemp("/tmp", "sessui-outer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(outerDir) })
+	innerTmp := os.Getenv("TMUX_TMPDIR")
+	outer := exec.Command("tmux", "new-session", "-d", "-s", "c", "env", "-u", "TMUX", "-u", "TMUX_PANE", "TMUX_TMPDIR="+innerTmp, "tmux", "attach-session", "-t", "probe")
+	outer.Env = append(os.Environ(), "TMUX_TMPDIR="+outerDir, "TMUX=")
+	if out, err := outer.CombinedOutput(); err != nil {
+		t.Fatalf("outer attach: %v: %s", err, out)
+	}
+	t.Cleanup(func() {
+		kill := exec.Command("tmux", "kill-server")
+		kill.Env = append(os.Environ(), "TMUX_TMPDIR="+outerDir, "TMUX=")
+		kill.Run()
+	})
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		out, _ := exec.Command("tmux", "list-clients", "-F", "#{client_session}").Output()
+		if strings.TrimSpace(string(out)) == "probe" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("attached client never appeared: %q", string(out))
+		}
+	}
+
+	if err := New("v1.2"); err != nil {
+		t.Fatalf("New(v1.2): %v", err)
+	}
+	out, err := exec.Command("tmux", "list-clients", "-F", "#{client_session}").Output()
+	if err != nil {
+		t.Fatalf("list-clients: %v", err)
+	}
+	if got := strings.TrimSpace(string(out)); got != "v1.2" {
+		t.Errorf("client session after New(v1.2) = %q, want v1.2", got)
 	}
 }
 
@@ -538,7 +609,7 @@ func TestAViewOpenedFromInsideTmuxIsTagged(t *testing.T) {
 	t.Setenv("TMUX", env)
 	t.Setenv("TMUX_PANE", pane)
 
-	AttachRemote("mac", "work")
+	AttachRemote("mac", "work", "")
 	v, err := findView("mac", "work")
 	if err != nil || v.session == "" {
 		t.Fatalf("the view was not found by its tags: %+v %v", v, err)
@@ -547,7 +618,7 @@ func TestAViewOpenedFromInsideTmuxIsTagged(t *testing.T) {
 		t.Errorf("the calling pane was tagged as a view of %q", strings.TrimSpace(string(got)))
 	}
 	before := sessionCount(t)
-	AttachRemote("mac", "work")
+	AttachRemote("mac", "work", "")
 	if got := sessionCount(t); got != before {
 		t.Errorf("a second visit made another session: %d, was %d", got, before)
 	}
@@ -557,9 +628,9 @@ func TestAViewOpenedFromInsideTmuxIsTagged(t *testing.T) {
 func TestUnwatchingAHostClosesItsViews(t *testing.T) {
 	fakeSSH(t)
 	privateServer(t)
-	AttachRemote("mac", "a")
-	AttachRemote("mac", "b")
-	AttachRemote("box", "c")
+	AttachRemote("mac", "a", "")
+	AttachRemote("mac", "b", "")
+	AttachRemote("box", "c", "")
 	if err := CloseViews("mac"); err != nil {
 		t.Fatal(err)
 	}

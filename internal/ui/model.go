@@ -560,10 +560,10 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case key.Matches(msg, appKeys.Rename):
 		if s, ok := m.selected(); ok {
-			host, w := s.Host, m.watcher
+			host, id, w := s.Host, s.ID, m.watcher
 			m.overlay = renameOverlay(m.huhTheme, m.contentWidth(), s.Name,
 				func(old, new string) error {
-					if err := session.RenameOn(host, old, new); err != nil {
+					if err := session.RenameOn(host, old, id, new); err != nil {
 						return err
 					}
 					// Correct the cache ourselves: the reload that follows
@@ -579,10 +579,10 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case key.Matches(msg, appKeys.Kill):
 		if s, ok := m.selected(); ok {
-			host, w := s.Host, m.watcher
+			host, id, w := s.Host, s.ID, m.watcher
 			m.overlay = killOverlay(m.huhTheme, m.contentWidth(), s.Name, host,
 				func(name string) error {
-					if err := session.KillOn(host, name); err != nil {
+					if err := session.KillOn(host, name, id); err != nil {
 						return err
 					}
 					if host != "" {
@@ -648,9 +648,9 @@ func (m Model) selectOrCreate() (tea.Model, tea.Cmd) {
 		// tmux cannot switch a client across machines; AttachRemote goes
 		// through a view of the session here, opening one if there is none.
 		if s.Host != "" {
-			return m, doAndQuit(func() error { return session.AttachRemote(s.Host, s.Name) })
+			return m, doAndQuit(func() error { return session.AttachRemote(s.Host, s.Name, s.ID) })
 		}
-		return m, doAndQuit(func() error { return session.Switch(s.Name) })
+		return m, doAndQuit(func() error { return session.Switch(s.Name, s.ID) })
 	}
 	name := strings.TrimSpace(m.list.FilterInput.Value())
 	if name == "" {
@@ -659,9 +659,9 @@ func (m Model) selectOrCreate() (tea.Model, tea.Cmd) {
 	for _, item := range m.list.Items() {
 		if it, ok := item.(sessionItem); ok && it.Name == name {
 			if host := it.Host; host != "" {
-				return m, doAndQuit(func() error { return session.AttachRemote(host, name) })
+				return m, doAndQuit(func() error { return session.AttachRemote(host, name, it.ID) })
 			}
-			return m, doAndQuit(func() error { return session.Switch(name) })
+			return m, doAndQuit(func() error { return session.Switch(name, it.ID) })
 		}
 	}
 	if host := m.createHost(); host != "" {

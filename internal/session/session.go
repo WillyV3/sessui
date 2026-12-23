@@ -22,6 +22,7 @@ import (
 // Session is one tmux session with its working directory, the non-shell
 // commands running in it, and its cp3 peer binding when the cwd has one.
 type Session struct {
+	ID       string // tmux session id ("$3"), used to target commands unambiguously
 	Name     string
 	Created  time.Time
 	Activity time.Time
@@ -486,38 +487,83 @@ func runTmux(args ...string) (string, error) {
 	return string(out), nil
 }
 
-// exact is a tmux target that names one session and nothing else. A bare name
-// is also tried as a pattern and then as a prefix, so with "work" gone,
-// `kill-session -t work` kills "work-prod". The list is up to one reload
-// stale, so that is a row away from happening; "=" turns the guessing off.
+// exact turns off tmux's pattern and prefix matching on a session name, but
+// tmux still parses ".", ":" and a leading "$" in a target. Prefer a "$N"
+// session id everywhere one is known; use exact only when no id can be known.
 func exact(name string) string { return "=" + name }
+
+// lookupSessionID returns tmux's "$N" id for the local session with exact
+// name, or "" when none matches. Listing avoids tmux's target parser.
+func lookupSessionID(name string) (string, bool) {
+	out, err := tmuxRead("list-sessions", "-F", "#{session_id}|#{session_name}").Output()
+	if err != nil {
+		return "", false
+	}
+	for line := range strings.SplitSeq(strings.TrimSuffix(string(out), "\n"), "\n") {
+		if id, sname, ok := strings.Cut(line, "|"); ok && sname == name {
+			return id, true
+		}
+	}
+	return "", false
+}
+
+// resolveLocalTarget returns id when known, else looks up the local session's
+// "$N" id by exact name.
+func resolveLocalTarget(name, id string) (string, error) {
+	if id != "" {
+		return id, nil
+	}
+	if resolved, ok := lookupSessionID(name); ok {
+		return resolved, nil
+	}
+	return "", fmt.Errorf("can't find session: %s", name)
+}
 
 // hasSession reports whether a session with exactly this name exists.
 func hasSession(name string) bool {
-	return exec.Command("tmux", "has-session", "-t", exact(name)).Run() == nil
+	_, ok := lookupSessionID(name)
+	return ok
 }
 
-// Switch makes tmux switch the client to the named session.
-func Switch(name string) error {
-	return logged("switch", run("tmux", "switch-client", "-t", exact(name)), "session", name)
+// Switch makes tmux switch the client to the session. id is used directly when
+// known; otherwise the session's id is resolved by exact name.
+func Switch(name, id string) error {
+	target, err := resolveLocalTarget(name, id)
+	if err != nil {
+		return logged("switch", err, "session", name)
+	}
+	return logged("switch", run("tmux", "switch-client", "-t", target), "session", name)
 }
 
 // New creates a detached session named name and switches the client to it.
 func New(name string) error {
-	if err := run("tmux", "new-session", "-d", "-s", name); err != nil {
+	out, err := exec.Command("tmux", "new-session", "-d", "-P", "-F", "#{session_id}", "-s", name).CombinedOutput()
+	if err != nil {
+		if msg := strings.TrimSpace(string(out)); msg != "" {
+			err = fmt.Errorf("%w: %s", err, lastLine(msg))
+		}
 		return logged("new", err, "session", name)
 	}
-	return Switch(name)
+	id := lastLine(strings.TrimSpace(string(out)))
+	return Switch(name, id)
 }
 
 // Rename renames a tmux session.
 func Rename(oldName, newName string) error {
-	return logged("rename", run("tmux", "rename-session", "-t", exact(oldName), newName), "session", oldName, "to", newName)
+	target, err := resolveLocalTarget(oldName, "")
+	if err != nil {
+		return logged("rename", err, "session", oldName, "to", newName)
+	}
+	return logged("rename", run("tmux", "rename-session", "-t", target, newName), "session", oldName, "to", newName)
 }
 
 // Kill kills a tmux session.
 func Kill(name string) error {
-	return logged("kill", run("tmux", "kill-session", "-t", exact(name)), "session", name)
+	target, err := resolveLocalTarget(name, "")
+	if err != nil {
+		return logged("kill", err, "session", name)
+	}
+	return logged("kill", run("tmux", "kill-session", "-t", target), "session", name)
 }
 
 // popupWidthOption is the tmux user option sessui.tmux reads to size the
@@ -580,6 +626,7 @@ func Build(sessOut, paneOut string, fleet peerFleet, current string) ([]Session,
 		state, notice := said[m.name].apply(agent, Classify(agent, bell[m.name], ""))
 
 		sessions = append(sessions, Session{
+			ID:           m.id,
 			Name:         m.name,
 			Created:      m.created,
 			Activity:     m.activity,
