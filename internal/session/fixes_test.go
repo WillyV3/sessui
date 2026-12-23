@@ -660,6 +660,9 @@ func TestRemoteActionsTimeOut(t *testing.T) {
 	prev := hostTimeout
 	hostTimeout = 100 * time.Millisecond
 	t.Cleanup(func() { hostTimeout = prev })
+	prevCreate := createTimeout
+	createTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { createTimeout = prevCreate })
 
 	for name, fn := range map[string]func() error{
 		"NewRemote": func() error { return NewRemote("box", "work") },
@@ -813,7 +816,7 @@ func TestStaleIDAndMissingIDResolveByExactName(t *testing.T) {
 		t.Fatalf("RenameOn on the stale row renamed %q, which reused %s", "other", row.ID)
 	}
 	argv := viewCommand(row.Host, row.Name, "")
-	if out, err := runSSH(row.Host, argv[len(argv)-1]); err == nil || !strings.Contains(err.Error(), "can't find session") {
+	if out, err := runSSH(row.Host, argv[len(argv)-1], hostTimeout); err == nil || !strings.Contains(err.Error(), "can't find session") {
 		t.Errorf("view of the stale row: out=%q err=%v, want can't find session", out, err)
 	}
 
@@ -1101,5 +1104,36 @@ func TestNamesWithHashRoundTrip(t *testing.T) {
 		if err := RenameOn("box", tc.stored, renamed); err != nil || !slices.Contains(farNames(), renamedStored) {
 			t.Errorf("RenameOn(box, %q, %q): %v, far sessions %q", tc.stored, renamed, err, farNames())
 		}
+	}
+}
+
+// A far tmux with no server running starts one and loads its tmux.conf on
+// new-session, which can outlast hostTimeout. Creating gets its own longer
+// bound; kill still gives up after hostTimeout.
+func TestNewRemoteOutlastsHostTimeout(t *testing.T) {
+	farTmux := farSSH(t)
+	far, err := exec.LookPath("ssh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	slow := t.TempDir()
+	if err := os.WriteFile(filepath.Join(slow, "ssh"), []byte("#!/bin/sh\nsleep 0.5\nexec "+quote(far)+" \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", slow+string(os.PathListSeparator)+os.Getenv("PATH"))
+	privateServer(t)
+
+	prev := hostTimeout
+	hostTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { hostTimeout = prev })
+
+	if err := NewRemote("box", "work"); err != nil && !strings.Contains(err.Error(), "no current client") {
+		t.Fatalf("NewRemote on a slow far side: %v", err)
+	}
+	if out, err := farTmux("has-session", "-t", "=work"); err != nil {
+		t.Fatalf("far work was not created: %v: %s", err, out)
+	}
+	if err := KillOn("box", "work"); err == nil || !strings.Contains(err.Error(), "no answer in") {
+		t.Errorf("KillOn on a slow far side: %v, want a hostTimeout error", err)
 	}
 }

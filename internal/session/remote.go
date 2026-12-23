@@ -16,6 +16,10 @@ import (
 // gives up.
 var hostTimeout = 6 * time.Second
 
+// createTimeout bounds NewRemote's ssh call: with no far server running,
+// new-session starts one and loads the far tmux.conf, which can take longer.
+var createTimeout = 20 * time.Second
+
 // errNoTmux is a reachable machine with no tmux, which is not an empty one.
 var errNoTmux = errors.New("tmux not found on host")
 
@@ -451,11 +455,11 @@ func nested() bool { return os.Getenv("SESSUI_NESTED") != "" }
 // quote wraps a value for the shell tmux hands the command to.
 func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
-// runSSH runs remote on host bounded by hostTimeout so a sleeping machine
-// cannot hang an action. WaitDelay bounds waiting on pipes inherited by a
+// runSSH runs remote on host bounded by limit so a sleeping machine cannot
+// hang an action. WaitDelay bounds waiting on pipes inherited by a
 // grandchild (such as a ControlMaster process).
-func runSSH(host, remote string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), hostTimeout)
+func runSSH(host, remote string, limit time.Duration) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, "ssh", append(sshArgs(host), remote)...)
@@ -463,7 +467,7 @@ func runSSH(host, remote string) (string, error) {
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		if ctx.Err() != nil {
-			return "", fmt.Errorf("no answer in %v", hostTimeout)
+			return "", fmt.Errorf("no answer in %v", limit)
 		}
 		if msg := strings.TrimSpace(string(out)); msg != "" {
 			return "", fmt.Errorf("%w: %s", err, lastLine(msg))
@@ -500,7 +504,7 @@ func NewRemote(host, name string) error {
 	// list-sessions instead of has-session -t, which parses ".", ":" and "$".
 	remote := remotePrelude + remoteLookupID(name) +
 		`[ -n "$id" ] && printf '%s|%s\n' "$id" ` + quote(name) + ` || tmux new-session -d -P -F '#{session_id}|#{session_name}' -s ` + quote(tmuxName(name))
-	out, err := runSSH(host, remote)
+	out, err := runSSH(host, remote, createTimeout)
 	if err == nil && strings.Contains(out, noTmuxMarker) {
 		err = errNoTmux
 	}
@@ -528,7 +532,7 @@ func runOn(host string, args ...string) error {
 	for i, a := range args {
 		quoted[i] = quote(a)
 	}
-	_, err := runSSH(host, remotePrelude+"tmux "+strings.Join(quoted, " "))
+	_, err := runSSH(host, remotePrelude+"tmux "+strings.Join(quoted, " "), hostTimeout)
 	return timed(args[0], start, err, "host", host, "args", args[1:])
 }
 
@@ -549,7 +553,7 @@ func runOnTarget(host, name, subcmd string, extra ...string) error {
 	remote := remotePrelude + remoteLookupID(name) +
 		`[ -n "$id" ] || { printf "can't find session: %s\n" ` + quote(name) + ` >&2; exit 1; }; ` +
 		cmd
-	_, err := runSSH(host, remote)
+	_, err := runSSH(host, remote, hostTimeout)
 	return timed(subcmd, start, err, "host", host, "session", name)
 }
 
