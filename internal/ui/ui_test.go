@@ -445,11 +445,17 @@ func TestFailedSaveKeepsTheSavedPopupLook(t *testing.T) {
 	}
 	t.Setenv("XDG_CONFIG_HOME", blocked)
 	apply(false)
-	if m.err == nil {
+	if m.actionErr == nil {
 		t.Fatal("the save did not fail")
 	}
 	if !m.cfg.Transparent || !m.cfg.Borderless {
 		t.Error("a failed save left the unsaved choice for ctrl+e to reopen on")
+	}
+	// Editor apply errors must survive the reloads that follow, like other
+	// action errors.
+	m, _ = send(m, reloadMsg{sessions: []session.Session{{Name: "alpha"}}})
+	if m.actionErr == nil {
+		t.Error("a reload cleared the editor apply error")
 	}
 }
 

@@ -326,7 +326,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		for _, h := range m.cfg.Hosts {
 			if !slices.Contains(msg.hosts, h) {
 				if err := session.CloseViews(h); err != nil {
-					m.err = err
+					m.actionErr = err
 				}
 			}
 		}
@@ -335,7 +335,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.cfg.Flash, m.delegate.flash = msg.flash, msg.flash
 		m.retheme(msg.theme, msg.icons)
 		if err := SaveConfig(m.cfg); err != nil {
-			m.err = err
+			m.actionErr = err
 			// Unlike hosts, these do nothing in this session: keep what the file
 			// still has, so ctrl+e reopens on the truth.
 			m.cfg.Transparent, m.cfg.Borderless = savedFill, savedBorder
@@ -343,7 +343,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.configErr = nil // a good write replaces whatever failed to parse
 		}
 		if err := session.SetPopupWidth(msg.popupWidth); err != nil {
-			m.err = err
+			m.actionErr = err
 		}
 		m.relayout()
 		if hostsChanged {
