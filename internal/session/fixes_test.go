@@ -983,3 +983,27 @@ func TestSemicolonSessionName(t *testing.T) {
 		t.Fatalf(`view tag was not updated back to ";"`)
 	}
 }
+
+// tmux stores "\" in a view's label as "\\", so a tag aimed at the label
+// missed: the view was left untagged and hidden, and every enter made another.
+// Tagged by the pane id creation printed, a second enter reuses the one view.
+func TestViewOfABackslashNameIsTaggedOnce(t *testing.T) {
+	farTmux := farSSH(t)
+	privateServer(t)
+	if out, err := farTmux("new-session", "-d", "-s", `a\b`, "cat"); err != nil {
+		t.Fatalf("far new-session: %v: %s", err, out)
+	}
+	stored := `a\\b` // the name the far list offers as the row
+	for i := range 2 {
+		if err := AttachRemote("box", stored, ""); err != nil && !strings.Contains(err.Error(), "no current client") {
+			t.Errorf("enter %d: %v", i+1, err)
+		}
+	}
+	if v, err := findView("box", stored); err != nil || v.session == "" {
+		t.Errorf("no tagged view of box's %s: %+v %v", stored, v, err)
+	}
+	if got := sessionCount(t); got != 2 {
+		out, _ := exec.Command("tmux", "list-sessions", "-F", "#{session_name}").Output()
+		t.Errorf("want probe and one view, got %d sessions: %q", got, out)
+	}
+}

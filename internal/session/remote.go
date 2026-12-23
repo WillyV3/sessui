@@ -300,8 +300,10 @@ func findView(host, name string) (viewAt, error) {
 }
 
 // openView starts a view of host's session name: a local session whose one
-// pane is ssh attached to it, tagged as that in the same tmux call that
-// creates it, so there is no moment when it exists and is not known.
+// pane is ssh attached to it, then tagged as that by the pane id creation
+// printed. Not in the same call: tmux stores "\" as "\\" and expands "#{...}"
+// in -s, so the new session's name cannot target it. A view that cannot be
+// tagged is killed, since nothing would ever find it again.
 //
 // tmux cannot switch a client across machines; a local session wrapping the
 // attachment is what makes a far session something switch-client can reach.
@@ -315,20 +317,22 @@ func openView(host, name, id string) (viewAt, error) {
 			s = fmt.Sprintf("%s-%d", label, n)
 		}
 		args := append([]string{"new-session", "-d", "-P", "-F", "#{session_id}|#{pane_id}", "-s", tmuxArg(s)}, viewCommand(host, name, id)...)
-		// Targeted by the new session's name because its id does not exist yet
-		// inside this chained call (viewLabel strips "." and ":"); with no
-		// target the options land on the caller's pane and are lost.
-		at := exact(s) + ":"
-		args = append(args, ";", "set-option", "-p", "-t", at, tagHost, tmuxArg(host), ";", "set-option", "-p", "-t", at, tagSession, tmuxArg(name))
 		out, err := exec.Command("tmux", args...).CombinedOutput()
 		text := strings.TrimSpace(string(out))
-		if err == nil {
-			id, pane, _ := strings.Cut(lastLine(text), "|")
-			return viewAt{session: id, pane: pane, front: true}, nil
+		if err != nil {
+			if !strings.Contains(text, "duplicate session") || n == 9 {
+				return viewAt{}, fmt.Errorf("%w: %s", err, lastLine(text))
+			}
+			continue
 		}
-		if !strings.Contains(text, "duplicate session") || n == 9 {
-			return viewAt{}, fmt.Errorf("%w: %s", err, lastLine(text))
+		session, pane, _ := strings.Cut(lastLine(text), "|")
+		// With no target the options would land on the caller's pane.
+		tag := []string{"set-option", "-p", "-t", pane, tagHost, tmuxArg(host), ";", "set-option", "-p", "-t", pane, tagSession, tmuxArg(name)}
+		if out, err := exec.Command("tmux", tag...).CombinedOutput(); err != nil {
+			run("tmux", "kill-session", "-t", session)
+			return viewAt{}, fmt.Errorf("%w: %s", err, lastLine(strings.TrimSpace(string(out))))
 		}
+		return viewAt{session: session, pane: pane, front: true}, nil
 	}
 }
 
