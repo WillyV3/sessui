@@ -314,12 +314,12 @@ func openView(host, name, id string) (viewAt, error) {
 			// tmux-resurrect restored for one. It is not ours to move.
 			s = fmt.Sprintf("%s-%d", label, n)
 		}
-		args := append([]string{"new-session", "-d", "-P", "-F", "#{session_id}|#{pane_id}", "-s", s}, viewCommand(host, name, id)...)
+		args := append([]string{"new-session", "-d", "-P", "-F", "#{session_id}|#{pane_id}", "-s", tmuxArg(s)}, viewCommand(host, name, id)...)
 		// Targeted by the new session's name because its id does not exist yet
 		// inside this chained call (viewLabel strips "." and ":"); with no
 		// target the options land on the caller's pane and are lost.
 		at := exact(s) + ":"
-		args = append(args, ";", "set-option", "-p", "-t", at, tagHost, host, ";", "set-option", "-p", "-t", at, tagSession, name)
+		args = append(args, ";", "set-option", "-p", "-t", at, tagHost, tmuxArg(host), ";", "set-option", "-p", "-t", at, tagSession, tmuxArg(name))
 		out, err := exec.Command("tmux", args...).CombinedOutput()
 		text := strings.TrimSpace(string(out))
 		if err == nil {
@@ -481,7 +481,7 @@ func NewRemote(host, name string) error {
 	// reason to refuse to take the user to it. Match exact name via
 	// list-sessions instead of has-session -t, which parses ".", ":" and "$".
 	remote := remotePrelude + remoteLookupID(name) +
-		`[ -n "$id" ] && printf '%s\n' "$id" || tmux new-session -d -P -F '#{session_id}' -s ` + quote(name)
+		`[ -n "$id" ] && printf '%s\n' "$id" || tmux new-session -d -P -F '#{session_id}' -s ` + quote(tmuxArg(name))
 	out, err := runSSH(host, remote)
 	if err != nil {
 		return timed("new-remote", start, err, "host", host, "session", name)
@@ -553,13 +553,13 @@ func RenameOn(host, oldName, id, newName string) error {
 		if err != nil {
 			return logged("rename-session", err, "session", oldName, "to", newName)
 		}
-		return runOn("", "rename-session", "-t", target, "--", newName)
+		return runOn("", "rename-session", "-t", target, "--", tmuxArg(newName))
 	}
-	if err := runOnTarget(host, oldName, "rename-session", "--", newName); err != nil {
+	if err := runOnTarget(host, oldName, "rename-session", "--", tmuxArg(newName)); err != nil {
 		return err
 	}
 	if v, _ := findView(host, oldName); v.pane != "" {
-		return logged("retag", run("tmux", "set-option", "-p", "-t", v.pane, tagSession, newName), "host", host, "session", newName)
+		return logged("retag", run("tmux", "set-option", "-p", "-t", v.pane, tagSession, tmuxArg(newName)), "host", host, "session", newName)
 	}
 	return nil
 }

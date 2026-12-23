@@ -492,6 +492,15 @@ func runTmux(args ...string) (string, error) {
 // session id everywhere one is known; use exact only when no id can be known.
 func exact(name string) string { return "=" + name }
 
+// tmuxArg escapes a trailing ";" as "\;" so tmux's argv parser does not treat
+// it as a command separator (a lone ";" fails and "foo;" drops the ";").
+func tmuxArg(s string) string {
+	if strings.HasSuffix(s, ";") && !strings.HasSuffix(s, `\;`) {
+		return s[:len(s)-1] + `\;`
+	}
+	return s
+}
+
 // lookupSessionID returns tmux's "$N" id for the local session with exact
 // name, or "" when none matches. Listing avoids tmux's target parser.
 func lookupSessionID(name string) (string, bool) {
@@ -534,7 +543,7 @@ func Switch(name, id string) error {
 
 // New creates a detached session named name and switches the client to it.
 func New(name string) error {
-	out, err := exec.Command("tmux", "new-session", "-d", "-P", "-F", "#{session_id}", "-s", name).CombinedOutput()
+	out, err := exec.Command("tmux", "new-session", "-d", "-P", "-F", "#{session_id}", "-s", tmuxArg(name)).CombinedOutput()
 	if err != nil {
 		if msg := strings.TrimSpace(string(out)); msg != "" {
 			err = fmt.Errorf("%w: %s", err, lastLine(msg))
@@ -551,7 +560,7 @@ func Rename(oldName, newName string) error {
 	if err != nil {
 		return logged("rename", err, "session", oldName, "to", newName)
 	}
-	return logged("rename", run("tmux", "rename-session", "-t", target, "--", newName), "session", oldName, "to", newName)
+	return logged("rename", run("tmux", "rename-session", "-t", target, "--", tmuxArg(newName)), "session", oldName, "to", newName)
 }
 
 // Kill kills a tmux session.

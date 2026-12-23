@@ -915,3 +915,71 @@ func TestReadTmuxPreservesTrailingSpace(t *testing.T) {
 		t.Errorf("here = %+v, want {host:mac session:\"dup \"}", p)
 	}
 }
+
+// tmux parses a lone ";" or a trailing ";" as a command separator unless
+// escaped as "\;". Creating, renaming, and viewing sessions named ";" or
+// ending in ";" must work both locally and remotely.
+func TestSemicolonSessionName(t *testing.T) {
+	farTmux := farSSH(t)
+	privateServer(t)
+
+	// Local New and Rename with ";" and "end;".
+	_ = New(";") // Switch fails with no client; the session must still exist
+	if !hasSession(";") {
+		t.Fatalf(`local New(";") did not create session ";"`)
+	}
+	if err := Rename(";", "end;"); err != nil {
+		t.Fatalf(`local Rename(";", "end;"): %v`, err)
+	}
+	if !hasSession("end;") || hasSession(";") {
+		t.Fatalf(`after local Rename(";", "end;"): end;=%v ;=%v`, hasSession("end;"), hasSession(";"))
+	}
+	if err := Rename("end;", ";"); err != nil {
+		t.Fatalf(`local Rename("end;", ";"): %v`, err)
+	}
+	if !hasSession(";") {
+		t.Fatalf(`after local Rename("end;", ";"): ;=%v`, hasSession(";"))
+	}
+	if err := Kill(";"); err != nil {
+		t.Fatalf(`local Kill(";"): %v`, err)
+	}
+
+	farHas := func(name string) bool {
+		listed, err := farTmux("list-sessions", "-F", "#{session_name}")
+		if err != nil {
+			return false
+		}
+		return slices.Contains(strings.Split(strings.TrimSuffix(listed, "\n"), "\n"), name)
+	}
+
+	// Remote NewRemote(";") creates ";" on the far server and opens a tagged view.
+	if err := NewRemote("box", ";"); err != nil && !strings.Contains(err.Error(), "no current client") {
+		t.Fatalf(`NewRemote("box", ";"): %v`, err)
+	}
+	if !farHas(";") {
+		t.Fatalf(`NewRemote("box", ";") did not create ";" on the far server`)
+	}
+	if v, err := findView("box", ";"); err != nil || v.session == "" {
+		t.Fatalf(`view for remote ";" not found: %+v %v`, v, err)
+	}
+
+	// Remote RenameOn to "end;" and back to ";" updates both far session and view tag.
+	if err := RenameOn("box", ";", "", "end;"); err != nil {
+		t.Fatalf(`RenameOn("box", ";", "", "end;"): %v`, err)
+	}
+	if !farHas("end;") || farHas(";") {
+		t.Fatalf(`after RenameOn to "end;": end;=%v ;=%v`, farHas("end;"), farHas(";"))
+	}
+	if v, _ := findView("box", "end;"); v.session == "" {
+		t.Fatalf(`view tag was not updated to "end;"`)
+	}
+	if err := RenameOn("box", "end;", "", ";"); err != nil {
+		t.Fatalf(`RenameOn("box", "end;", "", ";"): %v`, err)
+	}
+	if !farHas(";") {
+		t.Fatalf(`after RenameOn back to ";": ;=%v`, farHas(";"))
+	}
+	if v, _ := findView("box", ";"); v.session == "" {
+		t.Fatalf(`view tag was not updated back to ";"`)
+	}
+}
