@@ -27,11 +27,11 @@ func TestTargetsNameExactlyOneSession(t *testing.T) {
 		}
 	}
 
-	if err := Kill("work"); err == nil {
-		t.Error(`Kill("work") succeeded with no such session`)
+	if err := KillOn("", "work"); err == nil {
+		t.Error(`KillOn("", "work") succeeded with no such session`)
 	}
-	if err := Rename("work", "stolen"); err == nil {
-		t.Error(`Rename("work") succeeded with no such session`)
+	if err := RenameOn("", "work", "stolen"); err == nil {
+		t.Error(`RenameOn("", "work") succeeded with no such session`)
 	}
 	if !hasSession("work-prod") {
 		t.Fatal(`"work-prod" was killed or renamed by a command aimed at "work"`)
@@ -40,10 +40,10 @@ func TestTargetsNameExactlyOneSession(t *testing.T) {
 		t.Error(`hasSession("box/api") matched "box/api-v2"`)
 	}
 
-	if err := Rename("work-prod", "work"); err != nil || !hasSession("work") {
+	if err := RenameOn("", "work-prod", "work"); err != nil || !hasSession("work") {
 		t.Errorf("an exact rename must still work: %v", err)
 	}
-	if err := Kill("work"); err != nil || hasSession("work") {
+	if err := KillOn("", "work"); err != nil || hasSession("work") {
 		t.Errorf("an exact kill must still work: %v", err)
 	}
 }
@@ -233,6 +233,13 @@ func fakeSSH(t *testing.T) (ran string) {
 	return ran
 }
 
+// hasSession reports whether the private server has a session with exactly
+// this name.
+func hasSession(name string) bool {
+	_, ok := lookupSessionID(name)
+	return ok
+}
+
 // sessionCount is how many sessions the private server has.
 func sessionCount(t *testing.T) int {
 	t.Helper()
@@ -363,7 +370,7 @@ func TestLogRecordsActionsAndRotates(t *testing.T) {
 		t.Fatalf("the full log was not moved aside: %v", err)
 	}
 
-	Kill("no-such-session")
+	KillOn("", "no-such-session")
 	AttachRemote("box", "api")
 
 	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
@@ -384,7 +391,7 @@ func TestLogRecordsActionsAndRotates(t *testing.T) {
 	if s := lines[0]; s["msg"] != "start" || s["version"] != "v9.9.9" || s["nested"] != true || s["tmux"] == "" || s["utf8"] == nil {
 		t.Errorf("start record: %v", s)
 	}
-	if k := lines[1]; k["msg"] != "kill" || k["level"] != "WARN" || !strings.Contains(k["err"].(string), "no-such-session") {
+	if k := lines[1]; k["msg"] != "kill-session" || k["level"] != "WARN" || !strings.Contains(k["err"].(string), "no-such-session") {
 		t.Errorf("a failed kill should keep tmux's own words: %v", k)
 	}
 	if a := lines[2]; a["msg"] != "attach-remote" || !strings.Contains(a["err"].(string), "another tmux") {
@@ -539,21 +546,21 @@ func TestTargetsWithDotsAndColons(t *testing.T) {
 		}
 	}
 
-	if err := Kill("app.0"); err != nil {
-		t.Fatalf("Kill(app.0): %v", err)
+	if err := KillOn("", "app.0"); err != nil {
+		t.Fatalf("KillOn(local, app.0): %v", err)
 	}
 	if !hasSession("app") || hasSession("app.0") {
-		t.Fatalf("after Kill(app.0): app=%v app.0=%v", hasSession("app"), hasSession("app.0"))
+		t.Fatalf("after KillOn(local, app.0): app=%v app.0=%v", hasSession("app"), hasSession("app.0"))
 	}
-	if err := Kill("app.0"); err == nil || !hasSession("app") {
-		t.Fatalf("second Kill(app.0): err=%v, app=%v", err, hasSession("app"))
+	if err := KillOn("", "app.0"); err == nil || !hasSession("app") {
+		t.Fatalf("second KillOn(local, app.0): err=%v, app=%v", err, hasSession("app"))
 	}
 
-	if err := Rename("api:dev", "api-dev"); err != nil {
-		t.Fatalf("Rename(api:dev): %v", err)
+	if err := RenameOn("", "api:dev", "api-dev"); err != nil {
+		t.Fatalf("RenameOn(local, api:dev): %v", err)
 	}
 	if !hasSession("api") || !hasSession("api-dev") || hasSession("api:dev") {
-		t.Fatalf("after Rename(api:dev): api=%v api-dev=%v api:dev=%v", hasSession("api"), hasSession("api-dev"), hasSession("api:dev"))
+		t.Fatalf("after RenameOn(local, api:dev): api=%v api-dev=%v api:dev=%v", hasSession("api"), hasSession("api-dev"), hasSession("api:dev"))
 	}
 
 	// Attach a real client via a second isolated tmux server so New("v1.2")
@@ -721,15 +728,15 @@ func TestRenameLeadingDash(t *testing.T) {
 		if out, err := exec.Command("tmux", "new-session", "-d", "-s", "src", "cat").CombinedOutput(); err != nil {
 			t.Fatalf("local new-session: %v: %s", err, out)
 		}
-		if err := Rename("src", want); err != nil {
-			t.Errorf("Rename(src, %q): %v", want, err)
-			Kill("src")
+		if err := RenameOn("", "src", want); err != nil {
+			t.Errorf("RenameOn(local, src, %q): %v", want, err)
+			KillOn("", "src")
 			continue
 		}
 		if !hasSession(want) {
-			t.Errorf("after Rename(src, %q), session %q not found", want, want)
+			t.Errorf("after RenameOn(local, src, %q), session %q not found", want, want)
 		}
-		Kill(want)
+		KillOn("", want)
 	}
 
 	for _, want := range []string{"-lead", "-t", "--"} {
@@ -911,20 +918,20 @@ func TestSemicolonSessionName(t *testing.T) {
 	if !hasSession(";") {
 		t.Fatalf(`local New(";") did not create session ";"`)
 	}
-	if err := Rename(";", "end;"); err != nil {
-		t.Fatalf(`local Rename(";", "end;"): %v`, err)
+	if err := RenameOn("", ";", "end;"); err != nil {
+		t.Fatalf(`local RenameOn("", ";", "end;"): %v`, err)
 	}
 	if !hasSession("end;") || hasSession(";") {
-		t.Fatalf(`after local Rename(";", "end;"): end;=%v ;=%v`, hasSession("end;"), hasSession(";"))
+		t.Fatalf(`after local RenameOn("", ";", "end;"): end;=%v ;=%v`, hasSession("end;"), hasSession(";"))
 	}
-	if err := Rename("end;", ";"); err != nil {
-		t.Fatalf(`local Rename("end;", ";"): %v`, err)
+	if err := RenameOn("", "end;", ";"); err != nil {
+		t.Fatalf(`local RenameOn("", "end;", ";"): %v`, err)
 	}
 	if !hasSession(";") {
-		t.Fatalf(`after local Rename("end;", ";"): ;=%v`, hasSession(";"))
+		t.Fatalf(`after local RenameOn("", "end;", ";"): ;=%v`, hasSession(";"))
 	}
-	if err := Kill(";"); err != nil {
-		t.Fatalf(`local Kill(";"): %v`, err)
+	if err := KillOn("", ";"); err != nil {
+		t.Fatalf(`local KillOn("", ";"): %v`, err)
 	}
 
 	farHas := func(name string) bool {

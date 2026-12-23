@@ -530,12 +530,6 @@ func resolveLocalTarget(name string) (string, error) {
 	return "", fmt.Errorf("can't find session: %s", name)
 }
 
-// hasSession reports whether a session with exactly this name exists.
-func hasSession(name string) bool {
-	_, ok := lookupSessionID(name)
-	return ok
-}
-
 // Switch makes tmux switch the client to the session, resolving its id by
 // exact name at the moment of switching.
 func Switch(name string) error {
@@ -559,24 +553,6 @@ func New(name string) error {
 	}
 	id := lastLine(strings.TrimSpace(string(out)))
 	return logged("switch", run("tmux", "switch-client", "-t", id), "session", name, "id", id)
-}
-
-// Rename renames a tmux session.
-func Rename(oldName, newName string) error {
-	target, err := resolveLocalTarget(oldName)
-	if err != nil {
-		return logged("rename", err, "session", oldName, "to", newName)
-	}
-	return logged("rename", run("tmux", "rename-session", "-t", target, "--", tmuxName(newName)), "session", oldName, "to", newName)
-}
-
-// Kill kills a tmux session.
-func Kill(name string) error {
-	target, err := resolveLocalTarget(name)
-	if err != nil {
-		return logged("kill", err, "session", name)
-	}
-	return logged("kill", run("tmux", "kill-session", "-t", target), "session", name)
 }
 
 // popupWidthOption is the tmux user option sessui.tmux reads to size the
