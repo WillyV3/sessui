@@ -469,6 +469,9 @@ func runSSH(host, remote string, limit time.Duration) (string, error) {
 		if ctx.Err() != nil {
 			return "", fmt.Errorf("no answer in %v", limit)
 		}
+		if errors.Is(err, exec.ErrWaitDelay) {
+			return string(out), nil
+		}
 		if msg := strings.TrimSpace(string(out)); msg != "" {
 			return string(out), fmt.Errorf("%w: %s", err, lastLine(msg))
 		}
@@ -515,10 +518,17 @@ func NewRemote(host, name string) error {
 	if strings.Contains(out, noTmuxMarker) {
 		return timed("new-remote", start, errNoTmux, "host", host, "session", name)
 	}
-	line := lastLine(strings.TrimSuffix(out, "\n"))
-	id, stored, ok := strings.Cut(line, "|")
-	if !ok || !strings.HasPrefix(id, "$") {
-		err = fmt.Errorf("new-session printed no session id: %q", line)
+	trimmed := strings.TrimSuffix(out, "\n")
+	lines := strings.Split(trimmed, "\n")
+	var id, stored string
+	for i := len(lines) - 1; i >= 0; i-- {
+		if candID, candName, ok := strings.Cut(lines[i], "|"); ok && strings.HasPrefix(candID, "$") {
+			id, stored = candID, candName
+			break
+		}
+	}
+	if id == "" {
+		err = fmt.Errorf("new-session printed no session id: %q", lastLine(trimmed))
 		return timed("new-remote", start, err, "host", host, "session", name)
 	}
 	timed("new-remote", start, nil, "host", host, "session", name, "stored", stored, "id", id)

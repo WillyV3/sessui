@@ -504,7 +504,32 @@ func tmuxArg(s string) string {
 
 // tmuxName is tmuxArg for a session name: new-session -s and rename-session
 // expand formats in it, so "#{session_id}" became "$1" and "fix#S" "fix".
-func tmuxName(s string) string { return tmuxArg(strings.ReplaceAll(s, "#", "##")) }
+// tmux copies a run of "#" followed by "[" verbatim as a style, so those runs
+// stay unchanged while every other run of "#" is doubled.
+func tmuxName(s string) string {
+	if !strings.ContainsRune(s, '#') {
+		return tmuxArg(s)
+	}
+	var b strings.Builder
+	b.Grow(len(s) + 4)
+	for i := 0; i < len(s); {
+		if s[i] != '#' {
+			b.WriteByte(s[i])
+			i++
+			continue
+		}
+		j := i
+		for j < len(s) && s[j] == '#' {
+			j++
+		}
+		b.WriteString(s[i:j])
+		if j == len(s) || s[j] != '[' {
+			b.WriteString(s[i:j])
+		}
+		i = j
+	}
+	return tmuxArg(b.String())
+}
 
 // lookupSessionID returns tmux's "$N" id for the local session with exact
 // name, or "" when none matches. Listing avoids tmux's target parser.

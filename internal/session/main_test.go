@@ -9,7 +9,8 @@ import (
 )
 
 // Private tmux servers read $XDG_CONFIG_HOME/tmux/tmux.conf and ~/.tmux.conf.
-// Point both at an empty temp dir so tests never load the developer's config.
+// Point both — and TMUX_TMPDIR — at an empty temp dir so tests never load the
+// developer's config or reach the default tmux socket.
 func TestMain(m *testing.M) {
 	dir, err := os.MkdirTemp("/tmp", "sessui-session")
 	if err != nil {
@@ -18,6 +19,7 @@ func TestMain(m *testing.M) {
 	}
 	os.Setenv("HOME", dir)
 	os.Setenv("XDG_CONFIG_HOME", dir)
+	os.Setenv("TMUX_TMPDIR", dir)
 	os.Unsetenv("TMUX")
 	os.Unsetenv("TMUX_PANE")
 
