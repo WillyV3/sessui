@@ -21,8 +21,28 @@ var oddNames = []string{
 	"héllo", "日本",
 }
 
-// storedAs is the name tmux keeps for a typed one: "\" is vis-encoded as "\\".
-func storedAs(name string) string { return strings.ReplaceAll(name, `\`, `\\`) }
+// tmuxRewritesDotsAndColons reports whether this tmux turns "." and ":" into
+// "_" in session names (observed on tmux 3.4 and 3.5a; 3.8+ keeps them).
+func tmuxRewritesDotsAndColons(t *testing.T) bool {
+	t.Helper()
+	out, err := exec.Command("tmux", "new-session", "-d", "-P", "-F", "#{session_id}|#{session_name}", "-s", "probe.dot", "cat").CombinedOutput()
+	if err != nil {
+		t.Fatalf("probe dot session: %v: %s", err, out)
+	}
+	id, stored, _ := strings.Cut(strings.TrimSpace(string(out)), "|")
+	exec.Command("tmux", "kill-session", "-t", id).Run()
+	return stored != "probe.dot"
+}
+
+// storedAs is the name tmux keeps for a typed one: "\" is vis-encoded as "\\",
+// and older tmux also rewrites "." and ":" to "_".
+func storedAs(name string, rewritesDotColon bool) string {
+	s := strings.ReplaceAll(name, `\`, `\\`)
+	if rewritesDotColon {
+		s = strings.NewReplacer(":", "_", ".", "_").Replace(s)
+	}
+	return s
+}
 
 func clientSession(t *testing.T) string {
 	t.Helper()
@@ -35,13 +55,14 @@ func clientSession(t *testing.T) string {
 
 func TestBreakNewOddNamesLocal(t *testing.T) {
 	privateServer(t)
+	rewrites := tmuxRewritesDotsAndColons(t)
 	attachClient(t, "probe")
 	for _, name := range oddNames {
 		if err := New(name); err != nil {
 			t.Errorf("New(%q): %v", name, err)
 			continue
 		}
-		want := storedAs(name)
+		want := storedAs(name, rewrites)
 		if got := clientSession(t); got != want {
 			t.Errorf("New(%q): client on %q, want %q", name, got, want)
 		}
@@ -102,12 +123,13 @@ func waitFarClient(t *testing.T, farTmux func(...string) (string, error), want s
 func TestBreakNewRemoteOddNames(t *testing.T) {
 	farTmux := farSSH(t)
 	privateServer(t)
+	rewrites := tmuxRewritesDotsAndColons(t)
 	for _, name := range oddNames {
 		if err := NewRemote("box", name); err != nil && !strings.Contains(err.Error(), "no current client") {
 			t.Errorf("NewRemote(%q): %v", name, err)
 			continue
 		}
-		want := storedAs(name)
+		want := storedAs(name, rewrites)
 		if !slices.Contains(farNames(t, farTmux), want) {
 			t.Errorf("NewRemote(%q): far has %q, want %q", name, farNames(t, farTmux), want)
 			continue
@@ -353,7 +375,7 @@ func TestBreakRenameStoredRoundTrip(t *testing.T) {
 			t.Errorf("RenameOn(%q -> %q): %v", cur, to, err)
 			break
 		}
-		if want := storedAs(to); stored != want {
+		if want := storedAs(to, false); stored != want {
 			t.Errorf("RenameOn(%q) stored %q, want %q", to, stored, want)
 		}
 		w.RenameCached("box", cur, stored)

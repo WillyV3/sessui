@@ -545,6 +545,9 @@ func TestTargetsWithDotsAndColons(t *testing.T) {
 			t.Fatalf("new-session %s: %v: %s", name, err, out)
 		}
 	}
+	if !hasSession("app.0") || !hasSession("api:dev") {
+		t.Skip("tmux rewrites '.' and ':' in session names")
+	}
 
 	if err := KillOn("", "app.0"); err != nil {
 		t.Fatalf("KillOn(local, app.0): %v", err)
@@ -827,23 +830,28 @@ func TestStaleIDAndMissingIDResolveByExactName(t *testing.T) {
 		t.Errorf("view of the stale row: out=%q err=%v, want can't find session", out, err)
 	}
 
-	for _, name := range []string{"app", "app.0", "api:dev"} {
-		if out, err := farTmux("new-session", "-d", "-s", name, "cat"); err != nil {
-			t.Fatalf("far new-session %s: %v: %s", name, err, out)
+	t.Run("dots and colons", func(t *testing.T) {
+		for _, name := range []string{"app", "app.0", "api:dev"} {
+			if out, err := farTmux("new-session", "-d", "-s", name, "cat"); err != nil {
+				t.Fatalf("far new-session %s: %v: %s", name, err, out)
+			}
 		}
-	}
-	if err := KillOn("box", "app.0"); err != nil {
-		t.Errorf("KillOn(box, app.0): %v", err)
-	}
-	if !farHas("app") || farHas("app.0") {
-		t.Errorf("after KillOn(box, app.0): app=%v app.0=%v", farHas("app"), farHas("app.0"))
-	}
-	if _, err := RenameOn("box", "api:dev", "api-dev"); err != nil {
-		t.Errorf("RenameOn(box, api:dev): %v", err)
-	}
-	if !farHas("api-dev") || farHas("api:dev") {
-		t.Errorf("after RenameOn(box, api:dev): api-dev=%v api:dev=%v", farHas("api-dev"), farHas("api:dev"))
-	}
+		if !farHas("app.0") || !farHas("api:dev") {
+			t.Skip("tmux rewrites '.' and ':' in session names")
+		}
+		if err := KillOn("box", "app.0"); err != nil {
+			t.Errorf("KillOn(box, app.0): %v", err)
+		}
+		if !farHas("app") || farHas("app.0") {
+			t.Errorf("after KillOn(box, app.0): app=%v app.0=%v", farHas("app"), farHas("app.0"))
+		}
+		if _, err := RenameOn("box", "api:dev", "api-dev"); err != nil {
+			t.Errorf("RenameOn(box, api:dev): %v", err)
+		}
+		if !farHas("api-dev") || farHas("api:dev") {
+			t.Errorf("after RenameOn(box, api:dev): api-dev=%v api:dev=%v", farHas("api-dev"), farHas("api:dev"))
+		}
+	})
 }
 
 // readTmux must trim only the trailing newline from the current session name
