@@ -359,7 +359,7 @@ func attachRemote(host, name, id string) error {
 	if err != nil {
 		return logged("attach-remote", err, "host", host, "session", name)
 	}
-	args := []string{"switch-client", "-t", v.session}
+	args := switchClientArgs(v.session)
 	if v.front {
 		// Every time, not only the first: it also covers a view whose
 		// options something else reset.

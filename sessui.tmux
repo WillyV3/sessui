@@ -115,15 +115,15 @@ style=""
 if printf '%s\n' "$tmux_version" | awk -F. '{ exit !($1 > 3 || ($1 == 3 && $2 >= 3)) }'; then
 	style="\$('$BIN' -popup-flags '#{E:popup-style}' '#{E:popup-border-style}' 2>/dev/null) "
 fi
-popup="tmux display-popup -E ${style}-e 'SESSUI_NESTED=$nested' -w '$width' -h '$(smaller '#{client_height}' "$height")' '$BIN'"
+popup="tmux display-popup -E ${style}-e 'SESSUI_NESTED=$nested' -e 'SESSUI_CLIENT=#{client_name}' -w '$width' -h '$(smaller '#{client_height}' "$height")' '$BIN'"
 
 # In a view of a remote session this tmux has stepped aside: no prefix, and
 # "sessui-remote" as the key table (stepAside in internal/session/remote.go).
-# One thing of ours stays reachable there: prefix + $key opens THIS machine's
-# list. It is the way back, and the only list that can switch to anything
-# without stacking a third tmux. Every other prefix chord is handed to the far
-# tmux exactly as typed (send-keys with no key sends the key that ran it), so
-# prefix d, prefix c and the rest still belong to the machine on screen.
+# Session-level navigation stays on THIS machine so a far session switch
+# cannot drift a view off its tag: prefix + $key opens this machine's list,
+# and prefix + ( / ) / L / w switch sessions here. Every other prefix chord
+# is handed to the far tmux as typed (send-keys with no key sends the key
+# that ran it), so prefix d, prefix c and the rest belong to the far machine.
 #
 # Key tables are the server's, so views already open pick this up on reload.
 # Emptied first: a prefix changed in tmux.conf must not leave the old one caught.
@@ -135,6 +135,10 @@ for option in prefix prefix2; do
 	case "$chord" in None | '' | *"'"*) continue ;; esac
 	tmux bind-key -T sessui-remote "$chord" switch-client -T "sessui-remote-$option"
 	tmux bind-key -T "sessui-remote-$option" "$key" run-shell "$popup"
+	tmux bind-key -T "sessui-remote-$option" '(' switch-client -p
+	tmux bind-key -T "sessui-remote-$option" ')' switch-client -n
+	tmux bind-key -T "sessui-remote-$option" 'L' switch-client -l
+	tmux bind-key -T "sessui-remote-$option" 'w' choose-tree -Zs
 	tmux bind-key -T "sessui-remote-$option" Any "send-keys '$chord' ; send-keys"
 done
 

@@ -2,7 +2,6 @@ package ui
 
 import (
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -255,8 +254,7 @@ func (c column) String() string {
 
 // localMachine is this computer's short name, for the host column.
 var localMachine = func() string {
-	name, _ := os.Hostname()
-	short, _, _ := strings.Cut(name, ".")
+	short, _, _ := strings.Cut(session.LocalMachine(), ".")
 	return short
 }()
 

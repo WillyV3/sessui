@@ -66,6 +66,7 @@ var asciiGlyphs = map[rune]string{
 
 	// coding agents
 	0xEC82:  "cl", // claude
+	0xF03FF: "pi", // pi
 	0xF06A9: "ai", // generic agent (robot)
 	0xEC81:  "cx", // codex / openai
 	0xF121:  "oc", // opencode

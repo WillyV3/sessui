@@ -87,8 +87,23 @@ var agentApps = map[string]bool{
 	"cursor": true, "cline": true, "amp": true, "goose": true, "pi": true,
 }
 
+// claudeVersionCmd matches the Mach-O binary name macOS reports for native
+// Claude Code installs (~/.local/share/claude/versions/2.1.358): Darwin's
+// proc_bsdinfo carries the resolved executable filename rather than argv[0].
+var claudeVersionCmd = regexp.MustCompile(`^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$`)
+
+// canonicalCommand folds version-named Claude binaries on macOS back to
+// "claude" so icons, agent classification, pane capture, and summaries work
+// identically on Darwin and Linux.
+func canonicalCommand(cmd string) string {
+	if claudeVersionCmd.MatchString(cmd) {
+		return "claude"
+	}
+	return cmd
+}
+
 // IsAgentApp reports whether cmd is a recognized AI coding agent command.
-func IsAgentApp(cmd string) bool { return agentApps[cmd] }
+func IsAgentApp(cmd string) bool { return agentApps[canonicalCommand(cmd)] }
 
 // liveStatusLine matches the whole shape of an agent's live status line: a
 // word ending in an ellipsis, then a parenthesised running clock —
