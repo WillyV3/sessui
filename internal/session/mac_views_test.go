@@ -157,6 +157,7 @@ tty_name = os.ttyname(s)
 env = dict(os.environ)
 env.pop("TMUX", None)
 env.pop("TMUX_PANE", None)
+env["TERM"] = "xterm-256color"  # CI runners have no TERM; tmux attach refuses without one
 p = subprocess.Popen(["tmux", "-f", "/dev/null", "attach", "-t", sess], stdin=s, stdout=s, stderr=s, env=env, close_fds=True)
 os.close(s)
 open(ready, "w").write(tty_name)
