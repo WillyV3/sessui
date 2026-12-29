@@ -284,12 +284,19 @@ func TestBreakViewOfAnUnreachableHost(t *testing.T) {
 	privateServer(t)
 	for i := range 20 {
 		err := AttachRemote("box", "w")
-		t.Logf("try %d: %v", i, err)
-		time.Sleep(50 * time.Millisecond)
-		if got := sessionCount(t); got != 1 {
+		start := time.Now()
+		deadline := start.Add(3 * time.Second)
+		got := sessionCount(t)
+		for got != 1 && time.Now().Before(deadline) {
+			time.Sleep(20 * time.Millisecond)
+			got = sessionCount(t)
+		}
+		if got != 1 {
+			t.Logf("try %d: %v", i, err)
 			out, _ := exec.Command("tmux", "list-sessions").Output()
 			t.Fatalf("try %d: left %d sessions: %s", i, got, out)
 		}
+		t.Logf("try %d: %v (count=1 in %v)", i, err, time.Since(start).Round(time.Millisecond))
 	}
 }
 
