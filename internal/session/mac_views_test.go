@@ -75,7 +75,7 @@ func TestMacLocalHostNameAndTwinPeerJoin(t *testing.T) {
 	sessOut := strings.Join([]string{
 		"$1|1700000000|1700000100|0|1|1700000100|kbgen",
 		"$2|1700000000|1700000090|0|1|1700000090|kbgen-pi",
-		"$3|1700000000|1700000080|0|1|1700000080|sontara-app",
+		"$3|1700000000|1700000080|0|1|1700000080|webapp",
 	}, "\n") + "\n"
 	mkPane := func(sid, pid, cmd, cwd string) string {
 		return strings.Join([]string{sid, "1", "1", "0", pid, "24", "", "", "", "", cmd, cwd, ""}, "|")
@@ -109,8 +109,8 @@ func TestMacLocalHostNameAndTwinPeerJoin(t *testing.T) {
 	if got["kbgen-pi"].PeerName != "kbgen-pi" || !got["kbgen-pi"].PeerUp {
 		t.Errorf("kbgen-pi bound to %q (up=%v), want kbgen-pi", got["kbgen-pi"].PeerName, got["kbgen-pi"].PeerUp)
 	}
-	if got["sontara-app"].PeerName != "app-main" || !got["sontara-app"].PeerUp {
-		t.Errorf("sontara-app bound to %q (up=%v), want primary non-pi peer app-main", got["sontara-app"].PeerName, got["sontara-app"].PeerUp)
+	if got["webapp"].PeerName != "app-main" || !got["webapp"].PeerUp {
+		t.Errorf("webapp bound to %q (up=%v), want primary non-pi peer app-main", got["webapp"].PeerName, got["webapp"].PeerUp)
 	}
 }
 
@@ -119,7 +119,7 @@ func TestPiSummaryStripsMarkerAndRejectsEchoes(t *testing.T) {
 		title, sess, peer, cwd, want string
 	}{
 		{"π - Public repository request - data-marquee", "data-marquee-pi", "data-marquee-pi", "/p/data-marquee", "Public repository request"},
-		{"π - astrobot", "astrobot-pi", "astrobot-pi", "/p/astrobot", ""},
+		{"π - coordinator", "coordinator-pi", "coordinator-pi", "/p/coordinator", ""},
 		{"π - builder-area", "caretaker-pi", "caretaker-pi", "/p/builder-area", ""},
 		{"✳ Plan email infrastructure", "mail", "mail-peer", "/p/mail", "Plan email infrastructure"},
 	}
