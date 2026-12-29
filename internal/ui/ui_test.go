@@ -877,3 +877,14 @@ func TestEditorAlertRowTogglesAppliesAndPersists(t *testing.T) {
 		t.Error("the editor did not reopen on the whole row")
 	}
 }
+
+func TestPiIconInNerdAndASCIIModes(t *testing.T) {
+	restyle(ThemeConfig{Palette: paletteDark}, glyphsNerd)
+	if got := iconFor("pi"); got.Name != "nf-md-pi" || got.Glyph == iconOther.Glyph {
+		t.Errorf("nerd pi icon = %+v, want nf-md-pi distinct from iconOther", got)
+	}
+	restyle(ThemeConfig{Palette: paletteDark}, glyphsASCII)
+	if got := iconFor("pi"); got.Glyph != "pi" || strings.Contains(got.Glyph, asciiUnknown) {
+		t.Errorf("ascii pi icon = %+v, want 'pi'", got)
+	}
+}

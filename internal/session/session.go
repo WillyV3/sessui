@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -184,17 +185,38 @@ type tmuxReading struct {
 // the session list, because every session and pane record is printed before
 // the first capture runs. A pane that closes mid-call truncates only the
 // captures after it, which the height arithmetic then rejects wholesale.
+// popupClient is the client tty that opened this popup, expanded by
+// sessui.tmux when the key was pressed. Inside a popup, tmux's own default
+// client is whichever client was active most recently on the server, so a
+// second attached client typing during a cold ssh would otherwise steal the
+// switch and leave the caller behind.
+func popupClient() string { return strings.TrimSpace(os.Getenv("SESSUI_CLIENT")) }
+
+func switchClientArgs(target string) []string {
+	if c := popupClient(); c != "" {
+		return []string{"switch-client", "-c", c, "-t", target}
+	}
+	return []string{"switch-client", "-t", target}
+}
+
 func readTmux(speculate []agentPaneRef) (tmuxReading, error) {
-	args := []string{
-		"display-message", "-p", "#{client_session}", ";",
-		// Only with a client: without one tmux answers for whichever session
-		// it likes best, and that far session would go missing from the list.
-		"display-message", "-p", "#{?client_session,#{" + tagHost + "}|#{" + tagSession + "},}", ";",
+	var clientFlags []string
+	if c := popupClient(); c != "" {
+		clientFlags = []string{"-c", c, "-t", c}
+	}
+	display := func(format string) []string {
+		return append(append([]string{"display-message"}, clientFlags...), "-p", format)
+	}
+	args := append(display("#{client_session}"), ";")
+	// Only with a client: without one tmux answers for whichever session
+	// it likes best, and that far session would go missing from the list.
+	args = append(args, display("#{?client_session,#{"+tagHost+"}|#{"+tagSession+"},}")...)
+	args = append(args, ";",
 		"display-message", "-p", listMarkerSessions, ";",
 		"list-sessions", "-F", sessionFormat, ";",
 		"display-message", "-p", listMarkerPanes, ";",
 		"list-panes", "-a", "-F", paneFormat,
-	}
+	)
 	if len(speculate) > 0 {
 		args = append(args, ";", "display-message", "-p", listMarkerCaptures)
 		for _, ref := range speculate {
@@ -438,14 +460,63 @@ func (c *peerCache) store(f peerFleet) peerFleet {
 // milliseconds.
 const peerTimeout = 2 * time.Second
 
+// darwinLocalHostName queries LocalHostName on macOS; injectable for tests.
+var darwinLocalHostName = func() string {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	bin := "/usr/sbin/scutil"
+	if _, err := os.Stat(bin); err != nil {
+		bin = "scutil"
+	}
+	cmd := exec.CommandContext(ctx, bin, "--get", "LocalHostName")
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+var osHostname = os.Hostname
+
+// LocalMachine returns this box's canonical fleet name, matching cp3 0.8.2+:
+// scutil LocalHostName on macOS when available, else os.Hostname.
+var LocalMachine = sync.OnceValue(func() string {
+	if runtime.GOOS == "darwin" {
+		if n := darwinLocalHostName(); n != "" {
+			return n
+		}
+	}
+	h, _ := osHostname()
+	return h
+})
+
+// sameMachine reports whether a peer record's machine name belongs to local.
+// On macOS cp3 0.8.2+ records LocalHostName ("macbook1") while older or
+// hostname-derived peers record "macbook1.local" or "Mac".
+func sameMachine(recorded, local string) bool {
+	if local == "" || recorded == "" {
+		return true
+	}
+	trimLocal := func(s string) string { return strings.TrimSuffix(s, ".local") }
+	if strings.EqualFold(recorded, local) || strings.EqualFold(trimLocal(recorded), trimLocal(local)) {
+		return true
+	}
+	if strings.EqualFold(local, LocalMachine()) {
+		if h, _ := osHostname(); h != "" {
+			if strings.EqualFold(recorded, h) || strings.EqualFold(trimLocal(recorded), trimLocal(h)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func fetchPeers() peerFleet {
 	ctx, cancel := context.WithTimeout(context.Background(), peerTimeout)
 	defer cancel()
 
-	// cp3 names a machine by its hostname, and so does this.
-	// ponytail: a peer that registered under a hostname the box has since
-	// changed (a Mac renamed by DHCP) loses its column until it restarts.
-	machine, _ := os.Hostname()
+	machine := LocalMachine()
 	if out, err := exec.CommandContext(ctx, "cp3", "peers", "--json").Output(); err == nil {
 		if rows, err := parsePeersJSON(string(out)); err == nil {
 			return peerFleet{Rows: rows, Reachable: true, Machine: machine}
@@ -562,7 +633,7 @@ func Switch(name string) error {
 	if err != nil {
 		return logged("switch", err, "session", name)
 	}
-	return logged("switch", run("tmux", "switch-client", "-t", target), "session", name)
+	return logged("switch", run("tmux", switchClientArgs(target)...), "session", name)
 }
 
 // duplicateSession extracts the stored session name from tmux's
@@ -589,7 +660,7 @@ func New(name string) error {
 		return logged("new", err, "session", name)
 	}
 	id := lastLine(strings.TrimSpace(string(out)))
-	return logged("switch", run("tmux", "switch-client", "-t", id), "session", name, "id", id)
+	return logged("switch", run("tmux", switchClientArgs(id)...), "session", name, "id", id)
 }
 
 // popupWidthOption is the tmux user option sessui.tmux reads to size the
@@ -637,7 +708,7 @@ func Build(sessOut, paneOut string, fleet peerFleet, current string) ([]Session,
 
 		// The marker names this workspace's peer when cp3 has no row for its
 		// cwd -- but only once cp3 has answered. See peerFleet.
-		peerName := peersByCWD[cwd]
+		peerName := choosePeerForSession(fleet, cwd, m.name, peersByCWD)
 		if peerName == "" && fleet.Reachable {
 			peerName = peerMarkerName(cwd)
 		}
@@ -671,7 +742,7 @@ func Build(sessOut, paneOut string, fleet peerFleet, current string) ([]Session,
 			PeerName:     peerName,
 			OwedMail:     owedMail,
 			PeerSummary:  peerSummary,
-			Summary:      agentSummary(titles[m.name], m.name, peerName),
+			Summary:      agentSummary(titles[m.name], m.name, peerName, cwd),
 		})
 	}
 
@@ -690,6 +761,7 @@ type peerRow struct {
 	Up           bool   `json:"up"`
 	Pending      int    `json:"pending"`
 	Machine      string `json:"machine,omitempty"`
+	Runtime      string `json:"runtime,omitempty"`
 	Cwd          string `json:"cwd,omitempty"`
 	Summary      string `json:"summary,omitempty"`
 	LastMailSecs int    `json:"last_mail_secs,omitempty"`
@@ -702,8 +774,7 @@ func indexPeers(fleet peerFleet) (byCWD map[string]string, byName map[string]pee
 	byCWD = map[string]string{}
 	byName = map[string]peerRow{}
 	for _, r := range fleet.Rows {
-		here := fleet.Machine == "" || r.Machine == "" || strings.EqualFold(r.Machine, fleet.Machine)
-		if r.Up && r.Cwd != "" && here {
+		if r.Up && r.Cwd != "" && sameMachine(r.Machine, fleet.Machine) {
 			if _, ok := byCWD[r.Cwd]; !ok {
 				byCWD[r.Cwd] = r.Name
 			}
@@ -713,6 +784,33 @@ func indexPeers(fleet peerFleet) (byCWD map[string]string, byName map[string]pee
 		}
 	}
 	return byCWD, byName
+}
+
+// choosePeerForSession resolves which live local peer at cwd belongs to
+// sessionName when multiple runtimes share one workspace (e.g. "kbgen" and
+// "kbgen-pi" in ~/projects/kbgen). Exact normalized name wins first, then a
+// primary non-"-pi" peer, then byCWD[cwd].
+func choosePeerForSession(fleet peerFleet, cwd, sessionName string, byCWD map[string]string) string {
+	if cwd == "" {
+		return ""
+	}
+	wantNorm := NormalizeName(sessionName)
+	primary := ""
+	for _, r := range fleet.Rows {
+		if !r.Up || r.Cwd != cwd || !sameMachine(r.Machine, fleet.Machine) {
+			continue
+		}
+		if NormalizeName(r.Name) == wantNorm {
+			return r.Name
+		}
+		if primary == "" && r.Runtime != "pi" && !strings.HasSuffix(r.Name, "-pi") {
+			primary = r.Name
+		}
+	}
+	if primary != "" {
+		return primary
+	}
+	return byCWD[cwd]
 }
 
 // parsePeersJSON parses `cp3 peers --json`: a JSON array of peers that are
@@ -769,16 +867,22 @@ func peerMarkerName(cwd string) string {
 }
 
 // agentTitleMarker is the prefix an agent sets on its pane title to carry a
-// live summary of what it is doing.
-const agentTitleMarker = "✳ "
+// live summary of what it is doing; piTitleMarker is pi's "π - <topic> [- <dir>]".
+const (
+	agentTitleMarker = "✳ "
+	piTitleMarker    = "π - "
+)
 
 // stripAgentTitleMarker strips the marker from a pane title, returning ""
 // when it is absent: a shell prompt title is not a summary.
 func stripAgentTitleMarker(title string) string {
-	if !strings.HasPrefix(title, agentTitleMarker) {
-		return ""
+	if s, ok := strings.CutPrefix(title, agentTitleMarker); ok {
+		return strings.TrimSpace(s)
 	}
-	return strings.TrimPrefix(title, agentTitleMarker)
+	if s, ok := strings.CutPrefix(title, piTitleMarker); ok {
+		return strings.TrimSpace(s)
+	}
+	return ""
 }
 
 // NormalizeName folds a name to a comparable form -- lowercase, spaces to
@@ -789,18 +893,31 @@ func NormalizeName(s string) string {
 }
 
 // agentSummary turns a pane title into Session.Summary: "" when there is no
-// marker, or when the text only echoes the session or peer name.
-func agentSummary(title, sessionName, peerName string) string {
+// marker, or when the text only echoes the session, peer, or workspace name.
+func agentSummary(title, sessionName, peerName, cwd string) string {
 	stripped := stripAgentTitleMarker(title)
 	if stripped == "" {
 		return ""
 	}
-	norm := NormalizeName(stripped)
-	if norm == NormalizeName(sessionName) {
-		return ""
+	cwdBase := ""
+	if cwd != "" && cwd != "/" {
+		cwdBase = filepath.Base(cwd)
 	}
-	if peerName != "" && norm == NormalizeName(peerName) {
-		return ""
+	if strings.HasPrefix(title, piTitleMarker) {
+		for _, tail := range []string{cwdBase, sessionName, strings.TrimSuffix(sessionName, "-pi"), peerName} {
+			if tail != "" {
+				if head, ok := strings.CutSuffix(stripped, " - "+tail); ok {
+					stripped = strings.TrimSpace(head)
+					break
+				}
+			}
+		}
+	}
+	norm := NormalizeName(stripped)
+	for _, echo := range []string{sessionName, strings.TrimSuffix(sessionName, "-pi"), peerName, cwdBase} {
+		if echo != "" && norm == NormalizeName(echo) {
+			return ""
+		}
 	}
 	return stripped
 }
@@ -896,7 +1013,7 @@ func parsePanes(raw string, names map[string]string) (cwds map[string]string, ap
 			continue // a session created between the two listings; the next reload has it
 		}
 		windowActive, paneActive, bellFlag := f[1] == "1", f[2] == "1", f[3] == "1"
-		cmd, path, title := f[10], f[11], f[12]
+		cmd, path, title := canonicalCommand(f[10]), f[11], f[12]
 		if _, ok := views[name]; !ok && f[8] != "" {
 			views[name] = view{host: f[8], session: f[9]}
 		}

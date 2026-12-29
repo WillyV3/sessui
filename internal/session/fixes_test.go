@@ -545,22 +545,29 @@ func TestTargetsWithDotsAndColons(t *testing.T) {
 			t.Fatalf("new-session %s: %v: %s", name, err, out)
 		}
 	}
-
-	if err := KillOn("", "app.0"); err != nil {
-		t.Fatalf("KillOn(local, app.0): %v", err)
-	}
-	if !hasSession("app") || hasSession("app.0") {
-		t.Fatalf("after KillOn(local, app.0): app=%v app.0=%v", hasSession("app"), hasSession("app.0"))
-	}
-	if err := KillOn("", "app.0"); err == nil || !hasSession("app") {
-		t.Fatalf("second KillOn(local, app.0): err=%v, app=%v", err, hasSession("app"))
+	// tmux 3.4/3.5 store "." and ":" as "_"; then the names below are the
+	// rewritten ones, and the same targeting must still hit exactly them.
+	rewrites := !hasSession("app.0") || !hasSession("api:dev")
+	app0, apiDev, v12 := storedAs("app.0", rewrites), storedAs("api:dev", rewrites), storedAs("v1.2", rewrites)
+	if !hasSession(app0) || !hasSession(apiDev) {
+		t.Fatalf("sessions stored as neither the typed nor the rewritten names (%q, %q)", app0, apiDev)
 	}
 
-	if _, err := RenameOn("", "api:dev", "api-dev"); err != nil {
-		t.Fatalf("RenameOn(local, api:dev): %v", err)
+	if err := KillOn("", app0); err != nil {
+		t.Fatalf("KillOn(local, %s): %v", app0, err)
 	}
-	if !hasSession("api") || !hasSession("api-dev") || hasSession("api:dev") {
-		t.Fatalf("after RenameOn(local, api:dev): api=%v api-dev=%v api:dev=%v", hasSession("api"), hasSession("api-dev"), hasSession("api:dev"))
+	if !hasSession("app") || hasSession(app0) {
+		t.Fatalf("after KillOn(local, %s): app=%v %s=%v", app0, hasSession("app"), app0, hasSession(app0))
+	}
+	if err := KillOn("", app0); err == nil || !hasSession("app") {
+		t.Fatalf("second KillOn(local, %s): err=%v, app=%v", app0, err, hasSession("app"))
+	}
+
+	if _, err := RenameOn("", apiDev, "api-dev"); err != nil {
+		t.Fatalf("RenameOn(local, %s): %v", apiDev, err)
+	}
+	if !hasSession("api") || !hasSession("api-dev") || hasSession(apiDev) {
+		t.Fatalf("after RenameOn(local, %s): api=%v api-dev=%v %s=%v", apiDev, hasSession("api"), hasSession("api-dev"), apiDev, hasSession(apiDev))
 	}
 
 	// Attach a real client via a second isolated tmux server so New("v1.2")
@@ -598,8 +605,8 @@ func TestTargetsWithDotsAndColons(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list-clients: %v", err)
 	}
-	if got := strings.TrimSpace(string(out)); got != "v1.2" {
-		t.Errorf("client session after New(v1.2) = %q, want v1.2", got)
+	if got := strings.TrimSpace(string(out)); got != v12 {
+		t.Errorf("client session after New(v1.2) = %q, want %q", got, v12)
 	}
 }
 
@@ -827,23 +834,30 @@ func TestStaleIDAndMissingIDResolveByExactName(t *testing.T) {
 		t.Errorf("view of the stale row: out=%q err=%v, want can't find session", out, err)
 	}
 
-	for _, name := range []string{"app", "app.0", "api:dev"} {
-		if out, err := farTmux("new-session", "-d", "-s", name, "cat"); err != nil {
-			t.Fatalf("far new-session %s: %v: %s", name, err, out)
+	t.Run("dots and colons", func(t *testing.T) {
+		for _, name := range []string{"app", "app.0", "api:dev"} {
+			if out, err := farTmux("new-session", "-d", "-s", name, "cat"); err != nil {
+				t.Fatalf("far new-session %s: %v: %s", name, err, out)
+			}
 		}
-	}
-	if err := KillOn("box", "app.0"); err != nil {
-		t.Errorf("KillOn(box, app.0): %v", err)
-	}
-	if !farHas("app") || farHas("app.0") {
-		t.Errorf("after KillOn(box, app.0): app=%v app.0=%v", farHas("app"), farHas("app.0"))
-	}
-	if _, err := RenameOn("box", "api:dev", "api-dev"); err != nil {
-		t.Errorf("RenameOn(box, api:dev): %v", err)
-	}
-	if !farHas("api-dev") || farHas("api:dev") {
-		t.Errorf("after RenameOn(box, api:dev): api-dev=%v api:dev=%v", farHas("api-dev"), farHas("api:dev"))
-	}
+		rewrites := !farHas("app.0") || !farHas("api:dev")
+		app0, apiDev := storedAs("app.0", rewrites), storedAs("api:dev", rewrites)
+		if !farHas(app0) || !farHas(apiDev) {
+			t.Fatalf("far sessions stored as neither the typed nor the rewritten names (%q, %q)", app0, apiDev)
+		}
+		if err := KillOn("box", app0); err != nil {
+			t.Errorf("KillOn(box, %s): %v", app0, err)
+		}
+		if !farHas("app") || farHas(app0) {
+			t.Errorf("after KillOn(box, %s): app=%v %s=%v", app0, farHas("app"), app0, farHas(app0))
+		}
+		if _, err := RenameOn("box", apiDev, "api-dev"); err != nil {
+			t.Errorf("RenameOn(box, %s): %v", apiDev, err)
+		}
+		if !farHas("api-dev") || farHas(apiDev) {
+			t.Errorf("after RenameOn(box, %s): api-dev=%v %s=%v", apiDev, farHas("api-dev"), apiDev, farHas(apiDev))
+		}
+	})
 }
 
 // readTmux must trim only the trailing newline from the current session name

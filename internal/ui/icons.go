@@ -14,17 +14,17 @@ type Icon struct {
 // nothing here is a hardcoded hex. Assigned once at startup, hence package
 // vars rather than values threaded through every render.
 var (
-	iconClaude, iconAgent, iconCodex, iconNvim, iconOpencode        Icon
-	iconCopilot, iconGemini                                         Icon
-	iconCrush, iconAider, iconEditor, iconHelix                     Icon
-	iconGit, iconDocker, iconK8s, iconMonitor                       Icon
-	iconDust, iconBandwhich, iconSearch, iconFiles, iconZoxide      Icon
-	iconTelevision, iconStarship, iconFastfetch, iconJq, iconBat    Icon
-	iconGo, iconRust, iconPython, iconNode                          Icon
-	iconMpv, iconImv, iconCava, iconSpotify, iconMusic              Icon
-	iconImpala, iconWiremix, iconBluetui                            Icon
-	iconNeomutt, iconWeechat, iconNewsboat, iconCalcurse, iconAtuin Icon
-	iconShell, iconOther                                            Icon
+	iconClaude, iconAgent, iconCodex, iconNvim, iconOpencode, iconPi Icon
+	iconCopilot, iconGemini                                          Icon
+	iconCrush, iconAider, iconEditor, iconHelix                      Icon
+	iconGit, iconDocker, iconK8s, iconMonitor                        Icon
+	iconDust, iconBandwhich, iconSearch, iconFiles, iconZoxide       Icon
+	iconTelevision, iconStarship, iconFastfetch, iconJq, iconBat     Icon
+	iconGo, iconRust, iconPython, iconNode                           Icon
+	iconMpv, iconImv, iconCava, iconSpotify, iconMusic               Icon
+	iconImpala, iconWiremix, iconBluetui                             Icon
+	iconNeomutt, iconWeechat, iconNewsboat, iconCalcurse, iconAtuin  Icon
+	iconShell, iconOther                                             Icon
 )
 
 // applyTheme fills every icon's colour from the palette. claude is orange
@@ -33,6 +33,7 @@ var (
 // built.
 func applyTheme(p Palette) {
 	iconClaude = Icon{"nf-cod-claude", glyphU(0xEC82), p.Orange}
+	iconPi = Icon{"nf-md-pi", glyphU(0xF03FF), p.Blue}
 	iconAgent = Icon{"nf-md-robot", glyphU(0xF06A9), p.Blue}
 	iconCodex = Icon{"nf-cod-openai", glyphU(0xEC81), p.Blue}
 	iconNvim = Icon{"nf-custom-neovim", glyphU(0xE6AE), p.Green}
@@ -94,7 +95,7 @@ var appIcons map[string]Icon
 // buildAppIcons is built after applyTheme so the map captures themed values.
 func buildAppIcons() map[string]Icon {
 	return map[string]Icon{
-		"claude": iconClaude,
+		"claude": iconClaude, "pi": iconPi,
 
 		"opencode": iconOpencode, "copilot": iconCopilot, "gemini": iconGemini,
 		"crush": iconCrush, "aider": iconAider,

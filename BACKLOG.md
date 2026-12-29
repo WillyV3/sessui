@@ -3,14 +3,6 @@
 Things that actually went wrong, or debt taken knowingly. Nothing speculative:
 if there is no moment where it hurt, it does not belong here.
 
-## Bugs seen
-
-**A cold remote create can leave you behind.** Once, with every ssh connection
-cold, `enter` on a new remote session created it on the host and made the local
-proxy, but the switch did not land — the client stayed put. Warm, it is
-reliable; it has not reproduced deliberately. Wants a harness that forces the
-cold path repeatedly rather than another guess.
-
 ## Debt taken on purpose
 
 **`hostTimeout` is a hardcoded 6s.** A genuinely distant host has no way to ask
@@ -20,10 +12,6 @@ before exposing it.
 **The theme watcher is verified in a pane, not a popup.** Popups cannot be read
 with `capture-pane`, so that half rests on the code path being identical rather
 than on a measurement.
-
-**View cleanup is reasoned, not tested.** Killing a remote session should end
-its view here: the ssh exits, the pane closes, tmux drops the session with its
-last window. That chain is argued in a comment and never actually watched.
 
 **What a program reports needs a tmux that is not released yet.** tmux main
 has carried OSC 7501 since 2026-11-12; 3.8 and older drop it, and there the
@@ -74,11 +62,11 @@ authenticated socket alive for a minute. Mode 0600, owned by you, namespaced
 makes. On a box where root is not you, it is a real widening that sessui makes
 on the user's behalf. Documented in SECURITY.md; a config key to turn it off
 would be better than a paragraph.
-**A view can drift from its tag.** A session switch made on the far side
-(`prefix (`, `)`, `L`, `w`, or the far sessui) moves the view's client, so the
-row for `a` leads to a view now showing `b`. tmux has no way to pin a client to
-a session. Seen 2026-11-28: a view of the Mac's `cad-guy` showing its `home`.
-Not handled; binding those chords to this machine would close most of it.
+**A view can still drift via a far switcher.** `prefix (`, `)`, `L` and `w`
+inside a view switch sessions on this machine, so the standard tmux chords no
+longer move the far client off its tag. A far `sessui` opened under a
+different prefix (or a hand-run `tmux switch-client` over there) can still
+move the view's far client.
 
 ## tmux 3.9 draws the popup as a floating pane
 

@@ -181,10 +181,7 @@ func whoAmI() string {
 	if u, err := user.Current(); err == nil {
 		name = u.Username
 	}
-	host, err := os.Hostname()
-	if err != nil {
-		host = ""
-	}
+	host := session.LocalMachine()
 	switch {
 	case name != "" && host != "":
 		return name + "@" + host
