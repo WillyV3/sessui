@@ -888,4 +888,3 @@ func TestPiIconInNerdAndASCIIModes(t *testing.T) {
 		t.Errorf("ascii pi icon = %+v, want 'pi'", got)
 	}
 }
-

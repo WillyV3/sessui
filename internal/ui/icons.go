@@ -15,16 +15,16 @@ type Icon struct {
 // vars rather than values threaded through every render.
 var (
 	iconClaude, iconAgent, iconCodex, iconNvim, iconOpencode, iconPi Icon
-	iconCopilot, iconGemini                                         Icon
-	iconCrush, iconAider, iconEditor, iconHelix                     Icon
-	iconGit, iconDocker, iconK8s, iconMonitor                       Icon
-	iconDust, iconBandwhich, iconSearch, iconFiles, iconZoxide      Icon
-	iconTelevision, iconStarship, iconFastfetch, iconJq, iconBat    Icon
-	iconGo, iconRust, iconPython, iconNode                          Icon
-	iconMpv, iconImv, iconCava, iconSpotify, iconMusic              Icon
-	iconImpala, iconWiremix, iconBluetui                            Icon
-	iconNeomutt, iconWeechat, iconNewsboat, iconCalcurse, iconAtuin Icon
-	iconShell, iconOther                                            Icon
+	iconCopilot, iconGemini                                          Icon
+	iconCrush, iconAider, iconEditor, iconHelix                      Icon
+	iconGit, iconDocker, iconK8s, iconMonitor                        Icon
+	iconDust, iconBandwhich, iconSearch, iconFiles, iconZoxide       Icon
+	iconTelevision, iconStarship, iconFastfetch, iconJq, iconBat     Icon
+	iconGo, iconRust, iconPython, iconNode                           Icon
+	iconMpv, iconImv, iconCava, iconSpotify, iconMusic               Icon
+	iconImpala, iconWiremix, iconBluetui                             Icon
+	iconNeomutt, iconWeechat, iconNewsboat, iconCalcurse, iconAtuin  Icon
+	iconShell, iconOther                                             Icon
 )
 
 // applyTheme fills every icon's colour from the palette. claude is orange
